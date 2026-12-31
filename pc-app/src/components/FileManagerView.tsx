@@ -1,66 +1,68 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { classifyByName, formatBytes, isDotfile } from '../lib/format';
-import type { FileCategory, FileEntry } from '../types';
+import type { DeviceInfo, FileCategory, FileEntry } from '../types';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface FileManagerViewProps {
-  deviceName: string;
+  device: DeviceInfo | null;
   files: FileEntry[];
+  currentPath: string;
+  parentPath: string | null;
+  loading: boolean;
+  error: string | null;
   showHidden: boolean;
   onToggleHidden: (next: boolean) => void;
   activeCategory: FileCategory;
   onSelectCategory: (cat: FileCategory) => void;
+  onNavigate: (path: string) => void;
+  onRefresh: () => void;
   onCopyToPc: (file: FileEntry) => void;
   onDropFiles: (files: FileList | File[]) => void;
-  queuedNames: Set<string>;
+  onGoPair: () => void;
 }
 
 const CAT_TABS: Array<{ id: FileCategory; label: string; hiddenOnly?: boolean }> = [
+  { id: 'all', label: 'All' },
   { id: 'photos', label: 'Photos' },
   { id: 'videos', label: 'Videos' },
   { id: 'audio', label: 'Audio' },
+  { id: 'documents', label: 'Documents' },
   { id: 'hidden', label: 'Hidden .files', hiddenOnly: true },
-  { id: 'all', label: 'All Files' },
 ];
 
 export const FileManagerView: React.FC<FileManagerViewProps> = ({
-  deviceName,
+  device,
   files,
+  currentPath,
+  parentPath,
+  loading,
+  error,
   showHidden,
   onToggleHidden,
   activeCategory,
   onSelectCategory,
+  onNavigate,
+  onRefresh,
   onCopyToPc,
   onDropFiles,
-  queuedNames,
+  onGoPair,
 }) => {
   const [search, setSearch] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const effectiveCategory: FileCategory =
-    activeCategory === 'hidden' && !showHidden ? 'photos' : activeCategory;
+    activeCategory === 'hidden' && !showHidden ? 'all' : activeCategory;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return files.filter((f) => {
       if (f.isHidden && !showHidden) return false;
-      if (effectiveCategory !== 'all' && f.category !== effectiveCategory) return false;
-      if (q && !f.name.toLowerCase().includes(q) && !f.path.toLowerCase().includes(q)) {
-        return false;
-      }
+      if (effectiveCategory !== 'all' && !f.isDir && f.category !== effectiveCategory) return false;
+      if (q && !f.name.toLowerCase().includes(q) && !f.path.toLowerCase().includes(q)) return false;
       return true;
     });
   }, [files, showHidden, effectiveCategory, search]);
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    if (!isDragging) setIsDragging(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    if (e.currentTarget === e.target) setIsDragging(false);
-  };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -76,19 +78,32 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
         <div>
           <h1 className="font-headline text-2xl font-semibold tracking-tight">File Manager</h1>
           <p className="text-sm text-dark-on-surface-variant">
-            Browse Photos, Videos, Audio, and Hidden .files on {deviceName}
+            {device && device.online
+              ? `Real storage on ${device.name} (${device.host}:${device.port})`
+              : 'Local PC LinkPulse folder — pair & connect a phone to browse phone storage'}
           </p>
         </div>
 
-        <label className="inline-flex items-center gap-2.5 text-sm cursor-pointer select-none">
-          <span>Show Hidden .files</span>
-          <ToggleSwitch
-            id="d-hidden-toggle"
-            checked={showHidden}
-            onChange={onToggleHidden}
-            label="Show Hidden .files"
-          />
-        </label>
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary text-xs font-medium transition-colors"
+          >
+            <span className="material-symbols-outlined text-sm">refresh</span>
+            <span>Refresh</span>
+          </button>
+
+          <label className="inline-flex items-center gap-2.5 text-sm cursor-pointer select-none">
+            <span>Show Hidden .files</span>
+            <ToggleSwitch
+              id="d-hidden-toggle"
+              checked={showHidden}
+              onChange={onToggleHidden}
+              label="Show Hidden .files"
+            />
+          </label>
+        </div>
       </div>
 
       {/* Category tabs + search */}
@@ -101,7 +116,7 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectCategory(tab.id)}
-                className={`px-4 py-1.5 rounded-full text-sm font-medium transition-colors ${
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors ${
                   active
                     ? 'bg-dark-primary text-dark-on-primary'
                     : 'bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant hover:text-dark-on-surface hover:border-dark-primary/60'
@@ -125,10 +140,32 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
         </div>
       </div>
 
+      {/* Path Bar */}
+      {(currentPath || parentPath) && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant">
+          {parentPath && (
+            <button
+              type="button"
+              onClick={() => onNavigate(parentPath)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-dark-surface-container-high hover:border-dark-primary text-xs font-medium text-dark-primary shrink-0"
+            >
+              <span className="material-symbols-outlined text-sm">arrow_upward</span>
+              Up
+            </button>
+          )}
+          <span className="font-mono text-xs text-dark-on-surface-variant truncate">{currentPath}</span>
+        </div>
+      )}
+
       {/* Drag & Drop upload zone */}
       <div
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragging(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setIsDragging(false);
+        }}
         onDrop={handleDrop}
         className={`rounded-xl border border-dashed p-4 flex flex-wrap items-center justify-between gap-3 transition-colors ${
           isDragging
@@ -140,11 +177,14 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
           <span className="material-symbols-outlined text-dark-primary text-2xl">cloud_upload</span>
           <div>
             <p className="text-sm font-medium">
-              {isDragging ? 'Drop files to send to phone' : 'Drag & drop files to send to phone'}
+              {isDragging
+                ? 'Drop files to queue upload'
+                : device
+                  ? `Drag & drop files to send to ${device.name}`
+                  : 'Pair a phone to drag & drop uploads'}
             </p>
             <p className="text-xs text-dark-on-surface-variant">
-              Preserves dotfiles (e.g. <span className="font-mono">.nomedia</span>,{' '}
-              <span className="font-mono">.env</span>) using 1 MB resumable chunks
+              Preserves dotfiles using 1 MB resumable HTTP/TCP chunks
             </p>
           </div>
         </div>
@@ -163,71 +203,103 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
           />
           <button
             type="button"
+            disabled={!device}
             onClick={() => inputRef.current?.click()}
-            className="px-3.5 py-1.5 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary text-xs font-medium text-dark-primary transition-colors"
+            className="px-3.5 py-1.5 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary disabled:opacity-40 text-xs font-medium text-dark-primary transition-colors"
           >
             Choose Files
           </button>
         </div>
       </div>
 
-      {/* File list */}
+      {error && (
+        <div className="rounded-xl bg-status-warning/10 border border-status-warning/40 px-4 py-3 text-xs font-mono text-status-warning">
+          {error}
+        </div>
+      )}
+
+      {/* File list / Empty state */}
       <article className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-2">
-        {filtered.length === 0 ? (
+        {loading ? (
           <div className="py-10 text-center text-sm text-dark-on-surface-variant">
-            No files match this filter.
-            {!showHidden && (
-              <span>
-                {' '}
-                Enable <strong className="text-dark-on-surface">Show Hidden .files</strong> to inspect dotfiles.
-              </span>
+            Loading storage listing...
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="py-12 flex flex-col items-center gap-3 text-center">
+            <span className="material-symbols-outlined text-3xl text-dark-on-surface-variant/50">
+              folder_off
+            </span>
+            <p className="text-sm text-dark-on-surface-variant">
+              {!device
+                ? 'No phone connected — pair a device to browse its Photos, Videos, Audio, Documents, and hidden .files.'
+                : 'This folder is empty or no files match the current filter.'}
+            </p>
+            {!device && (
+              <button
+                type="button"
+                onClick={onGoPair}
+                className="px-4 py-1.5 rounded-lg bg-dark-primary text-dark-on-primary text-xs font-semibold"
+              >
+                Pair Phone
+              </button>
             )}
           </div>
         ) : (
           filtered.map((file) => {
-            const queued = queuedNames.has(file.name);
-            const icon =
-              file.isHidden || isDotfile(file.name)
+            const cat = classifyByName(file.name);
+            const icon = file.isDir
+              ? 'folder'
+              : file.isHidden || isDotfile(file.name)
                 ? 'visibility_off'
-                : classifyByName(file.name) === 'photos'
+                : cat === 'photos'
                   ? 'image'
-                  : classifyByName(file.name) === 'videos'
+                  : cat === 'videos'
                     ? 'movie'
-                    : classifyByName(file.name) === 'audio'
+                    : cat === 'audio'
                       ? 'music_note'
                       : 'description';
             return (
               <div
                 key={file.path}
-                className="p-3 rounded-lg bg-dark-surface-container border border-dark-outline-variant flex flex-wrap justify-between items-center gap-3 hover:border-dark-outline-variant/80"
+                className="p-3 rounded-lg bg-dark-surface-container border border-dark-outline-variant flex flex-wrap justify-between items-center gap-3"
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`flex items-center gap-3 min-w-0 flex-1 ${file.isDir ? 'cursor-pointer' : ''}`}
+                  onClick={() => file.isDir && onNavigate(file.path)}
+                >
                   <span className="material-symbols-outlined text-dark-primary shrink-0">{icon}</span>
                   <div className="min-w-0">
                     <p
                       className={`text-sm font-medium truncate ${
-                        file.isHidden ? 'font-mono text-dark-primary/95' : ''
+                        file.isHidden ? 'font-mono text-dark-primary' : ''
                       }`}
                     >
                       {file.name}
                     </p>
                     <p className="font-mono text-xs text-dark-on-surface-variant truncate">
-                      {file.path} • {formatBytes(file.sizeBytes)}
+                      {file.path} {file.isDir ? '• Folder' : `• ${formatBytes(file.sizeBytes)}`}
                     </p>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onCopyToPc(file)}
-                  className={`px-3 py-1 rounded text-xs font-medium transition-colors shrink-0 ${
-                    queued
-                      ? 'bg-dark-surface-container-highest text-status-connected'
-                      : 'bg-dark-surface-container-high hover:bg-dark-primary hover:text-dark-on-primary text-dark-primary'
-                  }`}
-                >
-                  {queued ? 'Queued!' : 'Copy to PC'}
-                </button>
+                {file.isDir ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(file.path)}
+                    className="px-3 py-1 rounded bg-dark-surface-container-high hover:bg-dark-primary hover:text-dark-on-primary text-dark-primary text-xs font-medium transition-colors"
+                  >
+                    Open
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!device || !device.online}
+                    onClick={() => onCopyToPc(file)}
+                    className="px-3 py-1 rounded bg-dark-surface-container-high hover:bg-dark-primary hover:text-dark-on-primary disabled:opacity-40 text-dark-primary text-xs font-medium transition-colors"
+                  >
+                    Copy to PC
+                  </button>
+                )}
               </div>
             );
           })

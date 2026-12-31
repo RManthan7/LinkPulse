@@ -1,5 +1,6 @@
 package com.linkpulse.app.core
 
+import android.content.Context
 import android.os.Build
 import com.linkpulse.app.data.LinkPulseProtocol
 import com.linkpulse.app.data.PairedPc
@@ -11,10 +12,6 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * Parses QR code JSON payloads and performs the 6-digit PIN handshake against
- * the PC Desktop Hub over Wi-Fi, Hotspot, or USB ADB reverse tunnel (`127.0.0.1:47779`).
- */
 object PairingClient {
 
     fun parseQrPayload(raw: String): PairingQrPayload? = runCatching {
@@ -22,42 +19,50 @@ object PairingClient {
         if (obj.optInt("v", 0) != 1) return null
         PairingQrPayload(
             v = 1,
-            name = obj.optString("name", "WIN11-PC"),
+            name = obj.optString("name", "LinkPulse PC"),
             host = obj.getString("host"),
             port = obj.optInt("port", LinkPulseProtocol.TRANSFER_HTTP_PORT),
             pin = obj.getString("pin"),
             usbPort = obj.optInt("usb_port", LinkPulseProtocol.ADB_REVERSE_PORT),
+            webcamPort = obj.optInt("webcam_port", LinkPulseProtocol.WEBCAM_TCP_PORT),
             token = obj.optString("token", "")
         )
     }.getOrNull()
 
     suspend fun pairWithPin(
+        context: Context,
         host: String,
         port: Int,
         pin: String,
-        deviceName: String = Build.MODEL,
+        deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
     ): Result<PairedPc> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanPin = pin.replace("-", "").replace(" ", "")
             require(cleanPin.length == 6 && cleanPin.all { it.isDigit() }) {
-                "Enter a 6-digit PIN"
+                "Enter a valid 6-digit PIN"
             }
             val url = URL("http://$host:$port/api/pair")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 3500
-                readTimeout = 3500
+                connectTimeout = 4000
+                readTimeout = 4000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
             }
-            val body = JSONObject()
-                .put("pin", cleanPin)
-                .put("device_id", "android-${Build.MODEL.lowercase().replace(' ', '-')}")
-                .put("device_name", deviceName)
-                .put("platform", "android")
-                .put("battery_pct", 84)
-                .put("free_bytes", 72L * 1024L * 1024L * 1024L)
-                .toString()
+
+            val battery = FileBrowser.realBatteryPct(context)
+            val storage = FileBrowser.realStorageStats()
+            val body = JSONObject().apply {
+                put("pin", cleanPin)
+                put("device_id", "android-${Build.MODEL.lowercase().replace(' ', '-')}")
+                put("device_name", deviceName)
+                put("platform", "android")
+                if (battery != null) put("battery_pct", battery)
+                if (storage != null) {
+                    put("free_bytes", storage.first)
+                    put("total_bytes", storage.second)
+                }
+            }.toString()
 
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
             val code = conn.responseCode
@@ -66,14 +71,16 @@ object PairingClient {
             val res = JSONObject(text)
             if (code in 200..299 && res.optBoolean("paired", false)) {
                 PairedPc(
-                    name = res.optString("peer_name", "WIN11-PC"),
+                    name = res.optString("peer_name", "LinkPulse PC"),
                     host = host,
                     httpPort = res.optInt("http_port", port),
+                    webcamPort = res.optInt("webcam_port", LinkPulseProtocol.WEBCAM_TCP_PORT),
                     sessionToken = res.optString("session_token"),
-                    paired = true
+                    paired = true,
+                    online = true
                 )
             } else {
-                error(res.optString("message", "Pairing failed (HTTP $code)"))
+                error(res.optString("message", "Pairing rejected (HTTP $code)"))
             }
         }
     }

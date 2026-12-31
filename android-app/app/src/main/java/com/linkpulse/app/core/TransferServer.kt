@@ -1,6 +1,9 @@
 package com.linkpulse.app.core
 
+import android.content.Context
+import android.os.Build
 import android.os.Environment
+import com.linkpulse.app.data.FileCategory
 import com.linkpulse.app.data.LinkPulseProtocol
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +13,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.ServerSocket
@@ -17,10 +21,19 @@ import java.net.Socket
 import java.net.URLDecoder
 
 /**
- * Lightweight embedded HTTP/1.1 server on port 47778 so the Windows PC Hub can
- * browse Phone files (including hidden `.` dotfiles) and download with HTTP `Range` resume.
+ * Embedded lightweight HTTP/1.1 server on port 47778 supporting:
+ * - GET  /api/ping
+ * - GET  /api/info (real model, battery, storage)
+ * - GET  /api/files?path=...&show_hidden=true|false&category=all|photos|videos|audio|documents|hidden
+ * - GET  /api/download?path=... (HTTP 206 Range resume)
+ * - POST /api/upload (X-File-Name, X-Offset, preserves dotfiles!)
+ * - POST /api/webcam/start & /api/webcam/stop
  */
-class TransferServer(private val scope: CoroutineScope) {
+class TransferServer(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val onWebcamControl: (enabled: Boolean, lens: String, resolution: String, micEnabled: Boolean) -> Unit,
+) {
     private var serverJob: Job? = null
     private var serverSocket: ServerSocket? = null
 
@@ -66,32 +79,68 @@ class TransferServer(private val scope: CoroutineScope) {
                 method == "GET" && path == "/api/ping" -> {
                     writeJson(out, "200 OK", JSONObject().put("ok", true).put("app", "LinkPulse"))
                 }
+
+                method == "GET" && path == "/api/info" -> {
+                    val battery = FileBrowser.realBatteryPct(context)
+                    val storage = FileBrowser.realStorageStats()
+                    val obj = JSONObject().apply {
+                        put("name", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                        put("model", Build.MODEL)
+                        put("platform", "android")
+                        put("has_all_files_access", FileBrowser.hasAllFilesAccess())
+                        if (battery != null) put("battery_pct", battery)
+                        if (storage != null) {
+                            put("free_bytes", storage.first)
+                            put("total_bytes", storage.second)
+                        }
+                    }
+                    writeJson(out, "200 OK", obj)
+                }
+
                 method == "GET" && path == "/api/files" -> {
                     val showHidden = query["show_hidden"] != "false"
                     val dirPath = query["path"]
+                    val cat = when (query["category"]?.lowercase()) {
+                        "photos" -> FileCategory.PHOTOS
+                        "videos" -> FileCategory.VIDEOS
+                        "audio" -> FileCategory.AUDIO
+                        "documents" -> FileCategory.DOCUMENTS
+                        "hidden" -> FileCategory.HIDDEN
+                        else -> null
+                    }
                     val targetDir = if (!dirPath.isNullOrBlank()) File(dirPath) else Environment.getExternalStorageDirectory()
-                    val entries = FileBrowser.listDirectory(targetDir, showHidden)
+                    val entries = if (cat != null && dirPath.isNullOrBlank()) {
+                        FileBrowser.scanByCategory(cat, showHidden)
+                    } else {
+                        FileBrowser.listDirectory(targetDir, showHidden, cat)
+                    }
                     val arr = JSONArray()
                     entries.forEach { entry ->
                         arr.put(
                             JSONObject()
                                 .put("name", entry.name)
                                 .put("path", entry.absolutePath)
-                                .put("is_dir", false)
+                                .put("is_dir", entry.isDir)
                                 .put("is_hidden", entry.isHidden)
                                 .put("category", entry.category.name.lowercase())
                                 .put("size_bytes", entry.sizeBytes)
+                                .put("modified_ms", entry.modifiedMs)
+                                .put("mime_type", "application/octet-stream")
                         )
                     }
+                    val parent = targetDir.parentFile?.absolutePath
                     writeJson(
                         out,
                         "200 OK",
-                        JSONObject()
-                            .put("path", targetDir.absolutePath)
-                            .put("show_hidden", showHidden)
-                            .put("entries", arr)
+                        JSONObject().apply {
+                            put("path", targetDir.absolutePath)
+                            if (parent != null) put("parent", parent) else put("parent", JSONObject.NULL)
+                            put("show_hidden", showHidden)
+                            put("entries", arr)
+                        }
                     )
                 }
+
                 method == "GET" && path == "/api/download" -> {
                     val filePath = query["path"] ?: run {
                         writeJson(out, "400 Bad Request", JSONObject().put("error", "Missing path"))
@@ -132,13 +181,58 @@ class TransferServer(private val scope: CoroutineScope) {
                     }
                     out.flush()
                 }
+
+                method == "POST" && path == "/api/upload" -> {
+                    val contentLen = headers["content-length"]?.toLongOrNull() ?: 0L
+                    val offset = headers["x-offset"]?.toLongOrNull() ?: 0L
+                    val rawName = headers["x-file-name"]?.let { URLDecoder.decode(it, "UTF-8") } ?: "upload.bin"
+                    val safeName = File(rawName).name.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "upload.bin"
+                    val destFile = File(FileBrowser.receiveDirectory(), safeName)
+                    RandomAccessFile(destFile, "rw").use { raf ->
+                        if (offset == 0L) raf.setLength(0L) else raf.seek(offset)
+                        val buf = ByteArray(LinkPulseProtocol.CHUNK_SIZE_BYTES)
+                        var remaining = contentLen
+                        while (remaining > 0L) {
+                            val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+                            if (n <= 0) break
+                            raf.write(buf, 0, n)
+                            remaining -= n
+                        }
+                    }
+                    writeJson(
+                        out,
+                        "200 OK",
+                        JSONObject()
+                            .put("name", safeName)
+                            .put("received_bytes", destFile.length())
+                            .put("complete", true)
+                    )
+                }
+
+                method == "POST" && path == "/api/webcam/start" -> {
+                    val len = headers["content-length"]?.toIntOrNull()?.coerceAtMost(8192) ?: 0
+                    val body = ByteArray(len)
+                    if (len > 0) input.read(body)
+                    val obj = runCatching { JSONObject(String(body, Charsets.UTF_8)) }.getOrNull()
+                    val lens = obj?.optString("lens", "rear") ?: "rear"
+                    val res = obj?.optString("resolution", "720p") ?: "720p"
+                    val mic = obj?.optBoolean("mic_enabled", false) ?: false
+                    onWebcamControl(true, lens, res, mic)
+                    writeJson(out, "200 OK", JSONObject().put("streaming", true).put("lens", lens).put("resolution", res))
+                }
+
+                method == "POST" && path == "/api/webcam/stop" -> {
+                    onWebcamControl(false, "rear", "720p", false)
+                    writeJson(out, "200 OK", JSONObject().put("streaming", false))
+                }
+
                 else -> writeJson(out, "404 Not Found", JSONObject().put("error", "Unknown route"))
             }
         }
     }
 
     private fun readUntilHeaderEnd(input: BufferedInputStream): ByteArray? {
-        val out = java.io.ByteArrayOutputStream()
+        val out = ByteArrayOutputStream()
         var matched = 0
         val target = byteArrayOf('\r'.code.toByte(), '\n'.code.toByte(), '\r'.code.toByte(), '\n'.code.toByte())
         while (out.size() < 32 * 1024) {

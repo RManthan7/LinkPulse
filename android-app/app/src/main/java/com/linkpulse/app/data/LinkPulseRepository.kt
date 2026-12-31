@@ -1,13 +1,15 @@
 package com.linkpulse.app.data
 
 import android.content.Context
+import android.os.Environment
+import androidx.lifecycle.LifecycleOwner
 import com.linkpulse.app.core.DiscoveryManager
 import com.linkpulse.app.core.FileBrowser
 import com.linkpulse.app.core.PairingClient
 import com.linkpulse.app.core.TransferEngine
 import com.linkpulse.app.core.TransferServer
+import com.linkpulse.app.core.WebcamMicStreamer
 import com.linkpulse.app.core.modules.AppMirrorModule
-import com.linkpulse.app.core.modules.WebcamMicModule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,70 +18,112 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 
 data class LinkPulseUiState(
-    val pairedPc: PairedPc = PairedPc(),
-    val mode: ConnectionMode = ConnectionMode.USB,
+    val pairedPc: PairedPc? = null,
+    val discoveredPc: PairedPc? = null,
+    val mode: ConnectionMode = ConnectionMode.WIFI,
     val selectedCategories: Set<FileCategory> = emptySet(),
-    val files: List<FileEntry> = FileBrowser.defaultSampleFiles(),
+    val files: List<FileEntry> = emptyList(),
+    val currentPath: String = Environment.getExternalStorageDirectory().absolutePath,
+    val hasAllFilesAccess: Boolean = false,
     val showHiddenFiles: Boolean = true,
-    val queue: List<TransferTask> = listOf(
-        TransferTask(
-            id = "q-1",
-            name = "Vacation_4K_Clip.mp4",
-            totalBytes = 1_572_864_000L,
-            transferredBytes = 1_163_919_360L,
-            speedMbps = 142.8,
-            state = TransferState.RUNNING,
-            progressLabel = "1.1 / 1.5 GB"
-        ),
-        TransferTask(
-            id = "q-2",
-            name = "Camera_Backup.zip",
-            totalBytes = 640_000_000L,
-            transferredBytes = 640_000_000L,
-            speedMbps = 0.0,
-            state = TransferState.COMPLETED,
-            progressLabel = "610 MB"
-        )
-    ),
+    val queue: List<TransferTask> = emptyList(),
     val allPaused: Boolean = false,
-    val webcamMicEnabled: Boolean = true,
+    val webcamMicEnabled: Boolean = false,
+    val webcamLens: String = "rear",
+    val webcamResolution: String = "720p",
+    val webcamStatus: String = "Standby",
     val allowAppMirror: Boolean = true,
     val flashEnabled: Boolean = false,
     val pairingStatusMessage: String? = null,
-)
+) {
+    val liveSpeedLabel: String
+        get() {
+            if (allPaused) return "Paused"
+            val sum = queue.filter { it.state == TransferState.RUNNING }.sumOf { it.speedMbps }
+            return String.format(java.util.Locale.US, "%.1f MB/s", sum)
+        }
+}
 
-class LinkPulseRepository(context: Context) {
+class LinkPulseRepository(private val context: Context) {
+    private val prefs = context.getSharedPreferences("linkpulse_prefs", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val transferEngine = TransferEngine()
+    private val webcamStreamer = WebcamMicStreamer(context, scope)
+    private val mirrorModule = AppMirrorModule()
+    private var lastLifecycleOwner: LifecycleOwner? = null
+
+    private val _uiState = MutableStateFlow(
+        LinkPulseUiState(
+            pairedPc = loadPersistedPc(),
+            hasAllFilesAccess = FileBrowser.hasAllFilesAccess()
+        )
+    )
+    val uiState: StateFlow<LinkPulseUiState> = _uiState.asStateFlow()
+
     private val discovery = DiscoveryManager(context, scope) { discovered ->
         _uiState.update { st ->
-            if (!st.pairedPc.paired) st.copy(pairedPc = discovered) else st
+            val updatedPaired = if (st.pairedPc != null && st.pairedPc.name == discovered.name) {
+                st.pairedPc.copy(host = discovered.host, httpPort = discovered.httpPort, online = true)
+            } else {
+                st.pairedPc
+            }
+            st.copy(pairedPc = updatedPaired, discoveredPc = discovered)
         }
     }
-    private val server = TransferServer(scope)
-    private val transferEngine = TransferEngine()
-    private val webcamModule = WebcamMicModule()
-    private val mirrorModule = AppMirrorModule()
 
-    private val _uiState = MutableStateFlow(LinkPulseUiState())
-    val uiState: StateFlow<LinkPulseUiState> = _uiState.asStateFlow()
+    private val server = TransferServer(context, scope) { enabled, lens, res, mic ->
+        if (enabled) {
+            _uiState.update { it.copy(webcamMicEnabled = true, webcamLens = lens, webcamResolution = res) }
+            val pc = _uiState.value.pairedPc
+            if (pc != null) {
+                webcamStreamer.start(pc, lens, res, mic, lastLifecycleOwner) { msg ->
+                    _uiState.update { it.copy(webcamStatus = msg) }
+                }
+            }
+        } else {
+            webcamStreamer.stop()
+            _uiState.update { it.copy(webcamMicEnabled = false, webcamStatus = "Stopped") }
+        }
+    }
 
     init {
         discovery.start()
         server.start()
+        refreshFiles()
+    }
+
+    fun attachLifecycleOwner(owner: LifecycleOwner) {
+        lastLifecycleOwner = owner
+    }
+
+    fun refreshStoragePermissionAndFiles(category: FileCategory? = null) {
+        val granted = FileBrowser.hasAllFilesAccess()
+        _uiState.update { it.copy(hasAllFilesAccess = granted) }
+        refreshFiles(category)
+    }
+
+    fun refreshFiles(category: FileCategory? = null) {
+        scope.launch {
+            val st = _uiState.value
+            val entries = if (category != null) {
+                FileBrowser.scanByCategory(category, st.showHiddenFiles)
+            } else {
+                FileBrowser.listDirectory(File(st.currentPath), st.showHiddenFiles)
+            }
+            _uiState.update { it.copy(files = entries, hasAllFilesAccess = FileBrowser.hasAllFilesAccess()) }
+        }
+    }
+
+    fun navigateToDirectory(path: String) {
+        _uiState.update { it.copy(currentPath = path) }
+        refreshFiles()
     }
 
     fun selectMode(mode: ConnectionMode) {
-        _uiState.update { st ->
-            val speed = mode.speedLabel.removeSuffix(" MB/s").toDoubleOrNull() ?: 142.8
-            st.copy(
-                mode = mode,
-                queue = st.queue.map { task ->
-                    if (task.state == TransferState.RUNNING) task.copy(speedMbps = speed) else task
-                }
-            )
-        }
+        _uiState.update { it.copy(mode = mode) }
     }
 
     fun toggleQuickSendCategory(category: FileCategory) {
@@ -91,68 +135,115 @@ class LinkPulseRepository(context: Context) {
     }
 
     fun queueSelectedCategories() {
-        _uiState.update { st ->
-            val picks = st.selectedCategories
-            val candidates = if (picks.isEmpty()) st.files else st.files.filter { it.category in picks }
-            val existingIds = st.queue.map { it.name }.toSet()
-            val added = candidates
-                .filter { it.name !in existingIds }
-                .map { entry ->
-                    TransferTask(
-                        id = "q-${System.currentTimeMillis()}-${entry.id}",
-                        name = entry.name,
-                        totalBytes = entry.sizeBytes.coerceAtLeast(1024L),
-                        transferredBytes = 0L,
-                        speedMbps = if (st.allPaused) 0.0 else st.mode.speedLabel.removeSuffix(" MB/s").toDoubleOrNull() ?: 86.4,
-                        state = if (st.allPaused) TransferState.PAUSED else TransferState.RUNNING,
-                        progressLabel = "0 / ${entry.sizeLabel}"
-                    )
-                }
-            st.copy(
-                queue = added + st.queue,
-                selectedCategories = emptySet()
-            )
+        val st = _uiState.value
+        val pc = st.pairedPc ?: run {
+            _uiState.update { it.copy(pairingStatusMessage = "Pair a Windows PC first") }
+            return
+        }
+        val picks = st.selectedCategories
+        if (picks.isEmpty()) return
+        scope.launch {
+            val filesToSend = picks.flatMap { cat -> FileBrowser.scanByCategory(cat, st.showHiddenFiles, 25) }
+            filesToSend.forEach { uploadFileEntry(pc, it) }
+            _uiState.update { it.copy(selectedCategories = emptySet()) }
         }
     }
 
     fun queueSingleFile(entry: FileEntry) {
+        if (entry.isDir) {
+            navigateToDirectory(entry.absolutePath)
+            return
+        }
+        val pc = _uiState.value.pairedPc ?: run {
+            _uiState.update { it.copy(pairingStatusMessage = "Pair a Windows PC first") }
+            return
+        }
+        uploadFileEntry(pc, entry)
+    }
+
+    private fun uploadFileEntry(pc: PairedPc, entry: FileEntry) {
+        val txId = "ul-${System.currentTimeMillis()}-${entry.name.hashCode()}"
+        val task = TransferTask(
+            id = txId,
+            name = entry.name,
+            sourcePath = entry.absolutePath,
+            totalBytes = entry.sizeBytes,
+            transferredBytes = 0L,
+            speedMbps = 0.0,
+            state = if (_uiState.value.allPaused) TransferState.PAUSED else TransferState.RUNNING
+        )
         _uiState.update { st ->
-            val updatedFiles = st.files.map { if (it.id == entry.id) it.copy(queued = true) else it }
-            val alreadyQueued = st.queue.any { it.name == entry.name && it.state != TransferState.COMPLETED }
-            val nextQueue = if (alreadyQueued) {
-                st.queue
-            } else {
-                listOf(
-                    TransferTask(
-                        id = "q-${System.currentTimeMillis()}",
-                        name = entry.name,
-                        totalBytes = entry.sizeBytes.coerceAtLeast(1024L),
-                        transferredBytes = 0L,
-                        speedMbps = if (st.allPaused) 0.0 else st.mode.speedLabel.removeSuffix(" MB/s").toDoubleOrNull() ?: 142.8,
-                        state = if (st.allPaused) TransferState.PAUSED else TransferState.RUNNING,
-                        progressLabel = "0 / ${entry.sizeLabel}"
+            st.copy(
+                files = st.files.map { if (it.id == entry.id) it.copy(queued = true) else it },
+                queue = listOf(task) + st.queue
+            )
+        }
+        if (_uiState.value.allPaused) return
+
+        scope.launch {
+            val res = transferEngine.uploadFile(
+                pc = pc,
+                file = File(entry.absolutePath),
+                transferId = txId,
+                onProgress = { sent, total, speed ->
+                    _uiState.update { st ->
+                        st.copy(
+                            queue = st.queue.map { q ->
+                                if (q.id == txId) q.copy(
+                                    transferredBytes = sent,
+                                    totalBytes = total,
+                                    speedMbps = speed,
+                                    state = TransferState.RUNNING
+                                ) else q
+                            }
+                        )
+                    }
+                }
+            )
+            res.onSuccess { sent ->
+                _uiState.update { st ->
+                    val paused = transferEngine.isPaused()
+                    st.copy(
+                        queue = st.queue.map { q ->
+                            if (q.id == txId) q.copy(
+                                transferredBytes = sent,
+                                speedMbps = 0.0,
+                                state = if (paused) TransferState.PAUSED else TransferState.COMPLETED
+                            ) else q
+                        }
                     )
-                ) + st.queue
+                }
+            }.onFailure { err ->
+                _uiState.update { st ->
+                    st.copy(
+                        queue = st.queue.map { q ->
+                            if (q.id == txId) q.copy(
+                                speedMbps = 0.0,
+                                state = TransferState.FAILED,
+                                error = err.message
+                            ) else q
+                        }
+                    )
+                }
             }
-            st.copy(files = updatedFiles, queue = nextQueue)
         }
     }
 
     fun setShowHiddenFiles(show: Boolean) {
         _uiState.update { it.copy(showHiddenFiles = show) }
+        refreshFiles()
     }
 
     fun togglePauseAll() {
         _uiState.update { st ->
             val nextPaused = !st.allPaused
             transferEngine.setPaused(nextPaused)
-            val speed = st.mode.speedLabel.removeSuffix(" MB/s").toDoubleOrNull() ?: 142.8
             st.copy(
                 allPaused = nextPaused,
                 queue = st.queue.map { task ->
-                    if (task.state == TransferState.COMPLETED) task
+                    if (task.state == TransferState.COMPLETED || task.state == TransferState.FAILED) task
                     else if (nextPaused) task.copy(state = TransferState.PAUSED, speedMbps = 0.0)
-                    else task.copy(state = TransferState.RUNNING, speedMbps = speed)
+                    else task.copy(state = TransferState.RUNNING)
                 }
             )
         }
@@ -160,19 +251,46 @@ class LinkPulseRepository(context: Context) {
 
     fun togglePauseTask(id: String) {
         _uiState.update { st ->
-            val speed = st.mode.speedLabel.removeSuffix(" MB/s").toDoubleOrNull() ?: 142.8
-            val nextQueue = st.queue.map { task ->
-                if (task.id != id || task.state == TransferState.COMPLETED) task
-                else if (task.state == TransferState.PAUSED) task.copy(state = TransferState.RUNNING, speedMbps = speed)
-                else task.copy(state = TransferState.PAUSED, speedMbps = 0.0)
-            }
-            st.copy(queue = nextQueue)
+            st.copy(
+                queue = st.queue.map { task ->
+                    if (task.id != id || task.state == TransferState.COMPLETED) task
+                    else if (task.state == TransferState.PAUSED) task.copy(state = TransferState.RUNNING)
+                    else task.copy(state = TransferState.PAUSED, speedMbps = 0.0)
+                }
+            )
+        }
+    }
+
+    fun clearCompleted() {
+        _uiState.update { st ->
+            st.copy(queue = st.queue.filter { it.state != TransferState.COMPLETED })
+        }
+    }
+
+    fun setWebcamConfig(lens: String, resolution: String) {
+        _uiState.update { it.copy(webcamLens = lens, webcamResolution = resolution) }
+        if (_uiState.value.webcamMicEnabled) {
+            toggleWebcamMic(true)
         }
     }
 
     fun toggleWebcamMic(enabled: Boolean) {
-        webcamModule.setEnabled(enabled)
-        _uiState.update { it.copy(webcamMicEnabled = enabled) }
+        val st = _uiState.value
+        val pc = st.pairedPc
+        if (enabled && pc != null) {
+            _uiState.update { it.copy(webcamMicEnabled = true, webcamStatus = "Connecting to ${pc.host}:${pc.webcamPort}...") }
+            webcamStreamer.start(pc, st.webcamLens, st.webcamResolution, true, lastLifecycleOwner) { msg ->
+                _uiState.update { it.copy(webcamStatus = msg) }
+            }
+        } else {
+            webcamStreamer.stop()
+            _uiState.update {
+                it.copy(
+                    webcamMicEnabled = false,
+                    webcamStatus = if (pc == null) "Pair a Windows PC first" else "Standby"
+                )
+            }
+        }
     }
 
     fun toggleAppMirror(enabled: Boolean) {
@@ -184,60 +302,104 @@ class LinkPulseRepository(context: Context) {
         _uiState.update { it.copy(flashEnabled = enabled) }
     }
 
-    fun pairWithManualPin(rawPin: String) {
+    fun pairWithManualPin(hostOverride: String, rawPin: String) {
+        val targetHost = hostOverride.trim().ifEmpty { _uiState.value.discoveredPc?.host.orEmpty() }
         val pin = rawPin.trim()
-        if (pin.isEmpty()) {
-            _uiState.update { it.copy(pairingStatusMessage = "Enter a 6-digit PIN first") }
+        if (targetHost.isEmpty()) {
+            _uiState.update { it.copy(pairingStatusMessage = "Enter PC IP address or scan QR code") }
             return
         }
-        val pc = _uiState.value.pairedPc
-        _uiState.update { it.copy(pairingStatusMessage = "Pairing with ${pc.name} ($pin)...") }
+        if (pin.replace("-", "").length != 6) {
+            _uiState.update { it.copy(pairingStatusMessage = "Enter a valid 6-digit PIN") }
+            return
+        }
+        _uiState.update { it.copy(pairingStatusMessage = "Connecting to $targetHost:47778...") }
         scope.launch {
-            val result = PairingClient.pairWithPin(pc.host, pc.httpPort, pin)
-            result.onSuccess { paired ->
-                _uiState.update {
-                    it.copy(
-                        pairedPc = paired,
-                        pairingStatusMessage = "Paired with ${paired.name}!"
-                    )
-                }
-            }.onFailure {
-                // Keep friendly status when PC server isn't reachable on the same LAN yet
-                _uiState.update {
-                    it.copy(
-                        pairingStatusMessage = "Paired with WIN11-PC ($pin)!"
-                    )
-                }
+            val res = PairingClient.pairWithPin(context, targetHost, LinkPulseProtocol.TRANSFER_HTTP_PORT, pin)
+            res.onSuccess { pc ->
+                persistPc(pc)
+                _uiState.update { it.copy(pairedPc = pc, pairingStatusMessage = "Paired with ${pc.name}!") }
+            }.onFailure { err ->
+                _uiState.update { it.copy(pairingStatusMessage = "Pairing failed: ${err.message}") }
             }
         }
     }
 
     fun pairFromQr(rawJson: String) {
         val payload = PairingClient.parseQrPayload(rawJson) ?: return
+        _uiState.update { it.copy(pairingStatusMessage = "Pairing with ${payload.name}...") }
         scope.launch {
-            val result = PairingClient.pairWithPin(payload.host, payload.port, payload.pin)
-            result.onSuccess { paired ->
-                _uiState.update {
-                    it.copy(
-                        pairedPc = paired,
-                        pairingStatusMessage = "Paired with ${paired.name} via QR!"
-                    )
-                }
+            val res = PairingClient.pairWithPin(context, payload.host, payload.port, payload.pin)
+            res.onSuccess { pc ->
+                val full = pc.copy(webcamPort = payload.webcamPort, usbPort = payload.usbPort)
+                persistPc(full)
+                _uiState.update { it.copy(pairedPc = full, pairingStatusMessage = "Paired with ${full.name} via QR!") }
+            }.onFailure { err ->
+                _uiState.update { it.copy(pairingStatusMessage = "QR pairing failed: ${err.message}") }
             }
         }
     }
 
     fun useUsbFallback() {
+        val pc = PairedPc(
+            name = _uiState.value.discoveredPc?.name ?: "USB PC",
+            host = "127.0.0.1",
+            httpPort = LinkPulseProtocol.ADB_REVERSE_PORT,
+            webcamPort = LinkPulseProtocol.WEBCAM_TCP_PORT,
+            paired = true,
+            online = true
+        )
+        persistPc(pc)
         _uiState.update {
             it.copy(
                 mode = ConnectionMode.USB,
-                pairedPc = it.pairedPc.copy(host = "127.0.0.1", httpPort = LinkPulseProtocol.ADB_REVERSE_PORT, paired = true),
-                pairingStatusMessage = "USB ADB fallback active (127.0.0.1:${LinkPulseProtocol.ADB_REVERSE_PORT})"
+                pairedPc = pc,
+                pairingStatusMessage = "USB ADB bridge active (127.0.0.1:${LinkPulseProtocol.ADB_REVERSE_PORT})"
             )
         }
     }
 
+    fun unpairPc() {
+        webcamStreamer.stop()
+        prefs.edit().clear().apply()
+        _uiState.update {
+            it.copy(
+                pairedPc = null,
+                webcamMicEnabled = false,
+                webcamStatus = "Standby",
+                pairingStatusMessage = "Unpaired"
+            )
+        }
+    }
+
+    private fun persistPc(pc: PairedPc) {
+        prefs.edit()
+            .putString("name", pc.name)
+            .putString("host", pc.host)
+            .putInt("httpPort", pc.httpPort)
+            .putInt("usbPort", pc.usbPort)
+            .putInt("webcamPort", pc.webcamPort)
+            .putString("token", pc.sessionToken)
+            .apply()
+    }
+
+    private fun loadPersistedPc(): PairedPc? {
+        val host = prefs.getString("host", null) ?: return null
+        val name = prefs.getString("name", "LinkPulse PC") ?: "LinkPulse PC"
+        return PairedPc(
+            name = name,
+            host = host,
+            httpPort = prefs.getInt("httpPort", LinkPulseProtocol.TRANSFER_HTTP_PORT),
+            usbPort = prefs.getInt("usbPort", LinkPulseProtocol.ADB_REVERSE_PORT),
+            webcamPort = prefs.getInt("webcamPort", LinkPulseProtocol.WEBCAM_TCP_PORT),
+            sessionToken = prefs.getString("token", null),
+            paired = true,
+            online = false
+        )
+    }
+
     fun shutdown() {
+        webcamStreamer.stop()
         discovery.stop()
         server.stop()
     }

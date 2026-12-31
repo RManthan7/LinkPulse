@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val repo = (application as LinkPulseApp).repository
+        repo.attachLifecycleOwner(this)
 
         setContent {
             LinkPulseTheme {
@@ -41,8 +42,8 @@ class MainActivity : ComponentActivity() {
                         .safeDrawingPadding()
                 ) {
                     TopHeader(
-                        pcName = state.pairedPc.name,
-                        speedLabel = if (state.allPaused) "Paused" else state.mode.speedLabel,
+                        pairedPc = state.pairedPc,
+                        speedLabel = state.liveSpeedLabel,
                         onScanQrClick = { activeTab = CompanionTab.QR }
                     )
 
@@ -57,19 +58,26 @@ class MainActivity : ComponentActivity() {
                                     activeTab = CompanionTab.QUEUE
                                 },
                                 onToggleWebcam = repo::toggleWebcamMic,
-                                onToggleMirror = repo::toggleAppMirror
+                                onSetWebcamConfig = repo::setWebcamConfig,
+                                onToggleMirror = repo::toggleAppMirror,
+                                onGoScanQr = { activeTab = CompanionTab.QR },
+                                onUnpairPc = repo::unpairPc
                             )
 
                             CompanionTab.FILES -> FilesScreen(
                                 state = state,
                                 onToggleShowHidden = repo::setShowHiddenFiles,
+                                onSelectCategory = repo::refreshFiles,
+                                onNavigate = repo::navigateToDirectory,
+                                onRefresh = { repo.refreshStoragePermissionAndFiles() },
                                 onSendFile = repo::queueSingleFile
                             )
 
                             CompanionTab.QUEUE -> QueueScreen(
                                 state = state,
                                 onTogglePauseAll = repo::togglePauseAll,
-                                onTogglePauseTask = repo::togglePauseTask
+                                onTogglePauseTask = repo::togglePauseTask,
+                                onClearCompleted = repo::clearCompleted
                             )
 
                             CompanionTab.QR -> ScanQrScreen(
@@ -93,5 +101,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as LinkPulseApp).repository.refreshStoragePermissionAndFiles()
     }
 }

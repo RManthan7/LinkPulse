@@ -1,0 +1,102 @@
+use crate::protocol::DeviceInfo;
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// Persistent JSON store for real paired devices (never seeded with mock devices).
+#[derive(Debug, Clone)]
+pub struct DeviceStore {
+    file_path: PathBuf,
+    devices: Arc<Mutex<HashMap<String, DeviceInfo>>>,
+}
+
+impl DeviceStore {
+    pub fn new(file_path: PathBuf) -> Self {
+        if let Some(parent) = file_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let loaded = load_from_disk(&file_path);
+        Self {
+            file_path,
+            devices: Arc::new(Mutex::new(loaded)),
+        }
+    }
+
+    pub fn default_path() -> PathBuf {
+        #[cfg(windows)]
+        {
+            if let Ok(appdata) = std::env::var("APPDATA") {
+                return PathBuf::from(appdata).join("LinkPulse").join("paired_devices.json");
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home).join(".config").join("linkpulse").join("paired_devices.json");
+        }
+        PathBuf::from("paired_devices.json")
+    }
+
+    pub fn list(&self) -> Vec<DeviceInfo> {
+        let mut v: Vec<_> = self.devices.lock().unwrap().values().cloned().collect();
+        v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        v
+    }
+
+    pub fn get(&self, id: &str) -> Option<DeviceInfo> {
+        self.devices.lock().unwrap().get(id).cloned()
+    }
+
+    pub fn upsert(&self, dev: DeviceInfo) {
+        let mut map = self.devices.lock().unwrap();
+        map.insert(dev.id.clone(), dev);
+        let snapshot: Vec<_> = map.values().cloned().collect();
+        drop(map);
+        let _ = save_to_disk(&self.file_path, &snapshot);
+    }
+
+    pub fn remove(&self, id: &str) -> bool {
+        let mut map = self.devices.lock().unwrap();
+        let removed = map.remove(id).is_some();
+        if removed {
+            let snapshot: Vec<_> = map.values().cloned().collect();
+            drop(map);
+            let _ = save_to_disk(&self.file_path, &snapshot);
+        }
+        removed
+    }
+
+    pub fn mark_all_offline_older_than(&self, cutoff_ms: u64) {
+        let mut map = self.devices.lock().unwrap();
+        for dev in map.values_mut() {
+            if dev.last_seen_ms < cutoff_ms {
+                dev.online = false;
+            }
+        }
+    }
+}
+
+fn load_from_disk(path: &PathBuf) -> HashMap<String, DeviceInfo> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let Ok(items) = serde_json::from_str::<Vec<DeviceInfo>>(&raw) else {
+        return HashMap::new();
+    };
+    items
+        .into_iter()
+        .map(|mut d| {
+            // Persisted devices start offline until live heartbeat / ADB confirms presence
+            d.online = false;
+            (d.id.clone(), d)
+        })
+        .collect()
+}
+
+fn save_to_disk(path: &PathBuf, devices: &[DeviceInfo]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(devices)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    fs::write(path, json)
+}

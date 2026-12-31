@@ -1,9 +1,9 @@
 import React from 'react';
-import { MODE_SPEED_LABELS, type ConnectionMode, type DeviceInfo, type NavView } from '../types';
+import { MODE_LABELS, type ConnectionMode, type DeviceInfo, type NavView } from '../types';
 
 interface TopBarProps {
   devices: DeviceInfo[];
-  activeDeviceId: string;
+  activeDeviceId: string | null;
   onSelectDevice: (id: string) => void;
   mode: ConnectionMode;
   onSelectMode: (mode: ConnectionMode) => void;
@@ -26,31 +26,50 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   return (
     <header className="sticky top-0 z-20 bg-dark-surface/95 backdrop-blur-sm border-b border-dark-outline-variant px-4 md:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-2 flex-wrap">
-        {devices.map((dev) => {
-          const active = dev.id === activeDeviceId;
-          return (
-            <button
-              key={dev.id}
-              type="button"
-              onClick={() => onSelectDevice(dev.id)}
-              className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-medium transition-colors border ${
-                active
-                  ? 'bg-dark-surface-container-high border-dark-primary text-dark-on-surface'
-                  : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface-variant hover:text-dark-on-surface hover:border-dark-on-surface-variant/50'
-              }`}
-            >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  dev.online ? 'bg-status-connected' : 'bg-status-warning'
+      <div className="flex items-center gap-2 flex-wrap min-w-0">
+        {devices.length === 0 ? (
+          <button
+            type="button"
+            onClick={() => onSelectView('pairing')}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-dark-surface-container-low border border-dashed border-dark-outline-variant hover:border-dark-primary text-xs font-medium text-dark-on-surface-variant hover:text-dark-primary transition-colors"
+          >
+            <span className="w-2 h-2 rounded-full bg-status-warning" />
+            <span>No phone paired • Pair device</span>
+          </button>
+        ) : (
+          devices.map((dev) => {
+            const active = dev.id === activeDeviceId;
+            return (
+              <button
+                key={dev.id}
+                type="button"
+                onClick={() => onSelectDevice(dev.id)}
+                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-sm font-medium transition-colors border ${
+                  active
+                    ? 'bg-dark-surface-container-high border-dark-primary text-dark-on-surface shadow-sm'
+                    : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface-variant hover:text-dark-on-surface hover:border-dark-on-surface-variant/60'
                 }`}
-              />
-              <span>{dev.name}</span>
-            </button>
-          );
-        })}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    dev.online ? 'bg-status-connected' : 'bg-dark-on-surface-variant/50'
+                  }`}
+                />
+                <span className="truncate max-w-[160px]">{dev.name}</span>
+                <span
+                  className={`text-[10px] font-mono uppercase px-1.5 py-0.5 rounded ${
+                    dev.online
+                      ? 'bg-status-connected/15 text-status-connected'
+                      : 'bg-dark-surface-container-highest text-dark-on-surface-variant'
+                  }`}
+                >
+                  {dev.online ? 'Online' : 'Offline'}
+                </span>
+              </button>
+            );
+          })
+        )}
 
-        {/* Compact mobile switcher when sidebar is hidden */}
         <select
           aria-label="Switch view"
           value={activeView}
@@ -86,13 +105,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                     : 'text-dark-on-surface-variant hover:text-dark-on-surface'
                 }`}
               >
-                {MODE_SPEED_LABELS[m].label}
+                {MODE_LABELS[m]}
               </button>
             );
           })}
         </div>
 
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-dark-surface-container-high border border-dark-outline-variant text-dark-primary font-mono text-xs tabular-nums">
+        <span
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-mono text-xs tabular-nums ${
+            liveSpeedLabel === 'Paused'
+              ? 'bg-status-warning/10 border-status-warning/40 text-status-warning'
+              : 'bg-dark-surface-container-high border-dark-outline-variant text-dark-primary'
+          }`}
+        >
           <span className="material-symbols-outlined text-sm">speed</span>
           <span id="live-speed">{liveSpeedLabel}</span>
         </span>

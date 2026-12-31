@@ -1,15 +1,24 @@
-import React, { useState } from 'react';
-import type { DeviceInfo } from '../types';
+import React, { useEffect, useState } from 'react';
+import {
+  fetchScrcpyStatus,
+  isTauriRuntime,
+  sendDeviceControl,
+  startScrcpySession,
+  stopScrcpySession,
+} from '../lib/api';
+import type { DeviceInfo, EnvironmentTools } from '../types';
 
 interface MirrorViewProps {
-  device: DeviceInfo;
-  onToggleModule: (enabled: boolean) => void;
+  device: DeviceInfo | null;
+  tools: EnvironmentTools | null;
+  onGoPair: () => void;
 }
 
-export const MirrorView: React.FC<MirrorViewProps> = ({ device, onToggleModule }) => {
+export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onGoPair }) => {
   const [running, setRunning] = useState(false);
-  const [preset, setPreset] = useState<'eco' | 'balanced' | 'sharp'>('balanced');
-  const [lastAction, setLastAction] = useState<string>('Standby — ready for Scrcpy bridge');
+  const [preset, setPreset] = useState<'eco' | 'balanced' | 'sharp'>('eco');
+  const [statusMsg, setStatusMsg] = useState('Idle — select a paired phone and start mirroring');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const presets = {
     eco: { label: '720p • 30 fps (Low RAM)', args: '--max-size=720 --video-bit-rate=4M --max-fps=30' },
@@ -17,15 +26,62 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, onToggleModule }
     sharp: { label: 'Native • 60 fps', args: '--video-bit-rate=12M --max-fps=60' },
   };
 
-  const handleToggle = () => {
-    const next = !running;
-    setRunning(next);
-    onToggleModule(next);
-    setLastAction(next ? `Scrcpy armed for ${device.name} (${presets[preset].label})` : 'Mirror stopped');
+  useEffect(() => {
+    if (!device || !isTauriRuntime()) {
+      setRunning(false);
+      return;
+    }
+    const poll = () => {
+      fetchScrcpyStatus(device.id)
+        .then((st) => {
+          if (st) {
+            setRunning(st.running);
+            if (st.running) setStatusMsg(st.message);
+          }
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 2500);
+    return () => window.clearInterval(timer);
+  }, [device?.id]);
+
+  const handleToggle = async () => {
+    if (!device) return;
+    setErrorMsg(null);
+    if (!isTauriRuntime()) {
+      setErrorMsg('Open the LinkPulse Windows desktop app to launch scrcpy.');
+      return;
+    }
+    try {
+      if (running) {
+        const res = await stopScrcpySession(device.id);
+        setRunning(res.running);
+        setStatusMsg(res.message);
+      } else {
+        const res = await startScrcpySession(device.id, preset);
+        setRunning(res.running);
+        setStatusMsg(res.message);
+      }
+    } catch (err) {
+      setRunning(false);
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
   };
 
-  const sendControl = (action: string) => {
-    setLastAction(`Queued ADB/Scrcpy input: ${action} → ${device.name}`);
+  const handleControl = async (action: string) => {
+    if (!device) return;
+    setErrorMsg(null);
+    if (!isTauriRuntime()) {
+      setErrorMsg('Device controls require the LinkPulse Windows desktop app + ADB.');
+      return;
+    }
+    try {
+      const msg = await sendDeviceControl(device.id, action);
+      setStatusMsg(msg);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (
@@ -34,86 +90,137 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, onToggleModule }
         <div>
           <h1 className="font-headline text-2xl font-semibold tracking-tight">App Mirror &amp; Control</h1>
           <p className="text-sm text-dark-on-surface-variant">
-            Modular Phase 2 Scrcpy engine tuned for Intel i3-2130 / 8 GB RAM
+            Real Scrcpy screen mirroring &amp; ADB controls tuned for Intel i3-2130 / 8 GB RAM
           </p>
         </div>
         <button
           type="button"
+          disabled={!device}
           onClick={handleToggle}
-          className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+          className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-40 ${
             running
-              ? 'bg-status-warning/20 text-status-warning border border-status-warning/40'
+              ? 'bg-status-warning/20 text-status-warning border border-status-warning/40 hover:bg-status-warning/30'
               : 'bg-dark-primary text-dark-on-primary hover:bg-dark-accent'
           }`}
         >
-          {running ? 'Stop Mirror' : 'Start Scrcpy Mirror'}
+          {running ? 'Stop Mirror' : 'Launch Scrcpy'}
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-        <div
-          className={`rounded-2xl bg-dark-surface-container-lowest border-2 p-4 max-w-xs w-full mx-auto h-80 flex flex-col items-center justify-center text-center gap-3 transition-colors ${
-            running ? 'border-dark-primary' : 'border-dark-outline-variant'
-          }`}
-        >
-          <span className={`material-symbols-outlined text-4xl ${running ? 'text-dark-primary' : 'text-dark-on-surface-variant opacity-50'}`}>
-            phonelink
-          </span>
-          <span className="text-sm font-medium text-dark-on-surface">
-            {running ? `${device.name} Mirror Armed` : 'Live Scrcpy Mirror Frame (60 fps)'}
-          </span>
-          <span className="font-mono text-[11px] text-dark-on-surface-variant px-3">
-            {presets[preset].args}
-          </span>
+      {/* Missing tool detection banner */}
+      {tools && (!tools.scrcpyAvailable || !tools.adbAvailable) && (
+        <div className="rounded-xl bg-status-warning/10 border border-status-warning/40 p-4 text-xs text-status-warning space-y-1">
+          <p className="font-semibold flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-base">warning</span>
+            <span>Missing Windows CLI tools</span>
+          </p>
+          {!tools.adbAvailable && (
+            <p className="font-mono">
+              • adb not found on PATH — install via <span className="underline">winget install Google.PlatformTools</span>
+            </p>
+          )}
+          {!tools.scrcpyAvailable && (
+            <p className="font-mono">
+              • scrcpy not found on PATH — install via <span className="underline">winget install Genymobile.scrcpy</span>
+            </p>
+          )}
         </div>
+      )}
 
-        <div className="flex flex-col gap-4">
-          <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-2">
-            <span className="text-xs text-dark-on-surface-variant">Hardware Preset</span>
-            <div className="flex flex-wrap gap-2">
-              {(Object.keys(presets) as Array<keyof typeof presets>).map((k) => (
+      {!device ? (
+        <div className="rounded-2xl bg-dark-surface-container-low border border-dashed border-dark-outline-variant p-12 flex flex-col items-center gap-3 text-center">
+          <span className="material-symbols-outlined text-3xl text-dark-on-surface-variant/50">
+            phonelink_off
+          </span>
+          <p className="text-sm text-dark-on-surface-variant">
+            No phone paired — pair a device via USB ADB or Wi-Fi to mirror its screen.
+          </p>
+          <button
+            type="button"
+            onClick={onGoPair}
+            className="px-4 py-1.5 rounded-lg bg-dark-primary text-dark-on-primary text-xs font-semibold"
+          >
+            Easy Pairing
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+          <div
+            className={`rounded-2xl bg-dark-surface-container-lowest border-2 p-6 w-full h-80 flex flex-col items-center justify-center text-center gap-3 transition-colors ${
+              running ? 'border-dark-primary' : 'border-dark-outline-variant'
+            }`}
+          >
+            <span
+              className={`material-symbols-outlined text-5xl ${
+                running ? 'text-dark-primary' : 'text-dark-on-surface-variant/40'
+              }`}
+            >
+              {running ? 'cast_connected' : 'phonelink'}
+            </span>
+            <span className="text-base font-medium text-dark-on-surface">
+              {running ? `${device.name} mirroring in Scrcpy window` : `${device.name} Mirror Ready`}
+            </span>
+            <span className="font-mono text-[11px] text-dark-on-surface-variant px-3">
+              Target: {device.adbSerial ?? `${device.host}:5555`}
+            </span>
+            <span className="font-mono text-[11px] text-dark-primary/90 px-3">
+              {presets[preset].args}
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-4">
+            <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-2.5">
+              <span className="text-xs font-medium text-dark-on-surface-variant">Scrcpy Quality Preset</span>
+              <div className="flex flex-wrap gap-2">
+                {(Object.keys(presets) as Array<keyof typeof presets>).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setPreset(k)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                      preset === k
+                        ? 'bg-dark-primary text-dark-on-primary border-dark-primary'
+                        : 'bg-dark-surface-container border-dark-outline-variant text-dark-on-surface-variant hover:text-dark-on-surface'
+                    }`}
+                  >
+                    {presets[k].label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                { label: 'Back', icon: 'arrow_back', action: 'back' },
+                { label: 'Home', icon: 'home', action: 'home' },
+                { label: 'Screenshot', icon: 'screenshot', action: 'screenshot' },
+                { label: 'Rotate', icon: 'screen_rotation', action: 'rotate' },
+                { label: 'Vol Up', icon: 'volume_up', action: 'vol_up' },
+                { label: 'Vol Down', icon: 'volume_down', action: 'vol_down' },
+              ].map((btn) => (
                 <button
-                  key={k}
+                  key={btn.label}
                   type="button"
-                  onClick={() => setPreset(k)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                    preset === k
-                      ? 'bg-dark-primary text-dark-on-primary border-dark-primary'
-                      : 'bg-dark-surface-container border-dark-outline-variant text-dark-on-surface-variant hover:text-dark-on-surface'
-                  }`}
+                  onClick={() => handleControl(btn.action)}
+                  className="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex items-center gap-2 text-sm font-medium transition-colors"
                 >
-                  {presets[k].label}
+                  <span className="material-symbols-outlined text-dark-primary">{btn.icon}</span>
+                  <span>{btn.label}</span>
                 </button>
               ))}
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            {[
-              { label: 'Back', icon: 'arrow_back' },
-              { label: 'Home', icon: 'home' },
-              { label: 'Screenshot', icon: 'screenshot' },
-              { label: 'Rotate', icon: 'screen_rotation' },
-              { label: 'Vol Up', icon: 'volume_up' },
-              { label: 'Vol Down', icon: 'volume_down' },
-            ].map((btn) => (
-              <button
-                key={btn.label}
-                type="button"
-                onClick={() => sendControl(btn.label)}
-                className="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex items-center gap-2 text-sm font-medium transition-colors"
-              >
-                <span className="material-symbols-outlined text-dark-primary">{btn.icon}</span>
-                <span>{btn.label}</span>
-              </button>
-            ))}
+            {errorMsg && (
+              <p className="font-mono text-xs text-status-warning bg-status-warning/10 border border-status-warning/40 rounded-lg px-3 py-2">
+                {errorMsg}
+              </p>
+            )}
+            <p className="font-mono text-xs text-dark-on-surface-variant bg-dark-surface-container-lowest border border-dark-outline-variant rounded-lg px-3 py-2">
+              {statusMsg}
+            </p>
           </div>
-
-          <p className="font-mono text-xs text-dark-on-surface-variant bg-dark-surface-container-lowest border border-dark-outline-variant rounded-lg px-3 py-2">
-            {lastAction}
-          </p>
         </div>
-      </div>
+      )}
     </section>
   );
 };

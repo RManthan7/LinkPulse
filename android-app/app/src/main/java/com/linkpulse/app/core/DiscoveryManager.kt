@@ -18,10 +18,6 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 
-/**
- * Phase 1 local discovery combining Android NSD (mDNS `_linkpulse._tcp.`) and
- * lightweight UDP broadcast beacons on port 47777 over Wi-Fi & Hotspot.
- */
 class DiscoveryManager(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -53,20 +49,27 @@ class DiscoveryManager(
                     socket.broadcast = true
                     socket.soTimeout = 1500
 
-                    // Periodic lightweight beacon announcing Android companion
                     val txJob = launch {
                         while (isActive) {
                             runCatching {
-                                val json = JSONObject()
-                                    .put("magic", LinkPulseProtocol.MAGIC)
-                                    .put("device_id", "android-${Build.MODEL.lowercase().replace(' ', '-')}")
-                                    .put("device_name", Build.MODEL)
-                                    .put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
-                                    .put("device_type", "android")
-                                    .put("http_port", LinkPulseProtocol.TRANSFER_HTTP_PORT)
-                                    .put("version", "1.0.0")
-                                    .put("capabilities", JSONArray(listOf("files", "hidden_files", "chunked_transfer")))
-                                    .put("modes", JSONArray(listOf("usb", "wifi", "hotspot")))
+                                val battery = FileBrowser.realBatteryPct(context)
+                                val storage = FileBrowser.realStorageStats()
+                                val json = JSONObject().apply {
+                                    put("magic", LinkPulseProtocol.MAGIC)
+                                    put("device_id", "android-${Build.MODEL.lowercase().replace(' ', '-')}")
+                                    put("device_name", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                                    put("model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                                    put("device_type", "android")
+                                    put("http_port", LinkPulseProtocol.TRANSFER_HTTP_PORT)
+                                    put("version", "2.0.0")
+                                    put("capabilities", JSONArray(listOf("files", "hidden_files", "chunked_transfer", "webcam_mic")))
+                                    put("modes", JSONArray(listOf("usb", "wifi", "hotspot")))
+                                    if (battery != null) put("battery_pct", battery)
+                                    if (storage != null) {
+                                        put("free_bytes", storage.first)
+                                        put("total_bytes", storage.second)
+                                    }
+                                }
                                 val bytes = json.toString().toByteArray(Charsets.UTF_8)
                                 val packet = DatagramPacket(
                                     bytes,
@@ -92,10 +95,11 @@ class DiscoveryManager(
                             ) {
                                 onPcDiscovered(
                                     PairedPc(
-                                        name = obj.optString("device_name", "WIN11-PC"),
+                                        name = obj.optString("device_name", "LinkPulse PC"),
                                         host = rxPacket.address.hostAddress ?: "127.0.0.1",
                                         httpPort = obj.optInt("http_port", LinkPulseProtocol.TRANSFER_HTTP_PORT),
-                                        paired = false
+                                        paired = false,
+                                        online = true
                                     )
                                 )
                             }
@@ -114,9 +118,11 @@ class DiscoveryManager(
             override fun onDiscoveryStarted(regType: String) {}
             override fun onServiceFound(service: NsdServiceInfo) {
                 if (service.serviceType.contains("linkpulse")) {
+                    @Suppress("DEPRECATION")
                     manager.resolveService(service, object : NsdManager.ResolveListener {
                         override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
                         override fun onServiceResolved(info: NsdServiceInfo) {
+                            @Suppress("DEPRECATION")
                             val host = info.host?.hostAddress ?: return
                             onPcDiscovered(
                                 PairedPc(
@@ -124,7 +130,8 @@ class DiscoveryManager(
                                     host = host,
                                     httpPort = info.port.takeIf { it > 0 }
                                         ?: LinkPulseProtocol.TRANSFER_HTTP_PORT,
-                                    paired = false
+                                    paired = false,
+                                    online = true
                                 )
                             )
                         }

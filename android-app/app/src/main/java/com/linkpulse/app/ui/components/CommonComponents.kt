@@ -29,15 +29,27 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.linkpulse.app.data.PairedPc
 import com.linkpulse.app.theme.LinkPulseColors
 import com.linkpulse.app.ui.navigation.CompanionTab
 
 @Composable
 fun TopHeader(
-    pcName: String,
+    pairedPc: PairedPc?,
     speedLabel: String,
     onScanQrClick: () -> Unit,
 ) {
+    val statusText = when {
+        pairedPc == null -> "Not paired"
+        pairedPc.online -> "${pairedPc.name} • Online"
+        else -> "${pairedPc.name} • Paired"
+    }
+    val statusColor = when {
+        pairedPc == null -> LinkPulseColors.StatusWarning
+        pairedPc.online -> LinkPulseColors.StatusConnected
+        else -> LinkPulseColors.OnSurfaceVariant
+    }
+
     Column(modifier = Modifier.fillMaxWidth().background(LinkPulseColors.Surface)) {
         Row(
             modifier = Modifier
@@ -71,8 +83,8 @@ fun TopHeader(
                         lineHeight = 16.sp
                     )
                     Text(
-                        text = "$pcName • Paired",
-                        color = LinkPulseColors.StatusConnected,
+                        text = statusText,
+                        color = statusColor,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         lineHeight = 13.sp
@@ -91,15 +103,15 @@ fun TopHeader(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
-                            .background(LinkPulseColors.StatusConnected)
+                            .background(statusColor)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = speedLabel,
-                        color = LinkPulseColors.Primary,
-                        fontSize = 12.sp,
+                        color = if (speedLabel == "Paused") LinkPulseColors.StatusWarning else LinkPulseColors.Primary,
+                        fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }

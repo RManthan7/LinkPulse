@@ -70,6 +70,23 @@ impl TransferQueue {
         map.values().cloned().collect()
     }
 
+    pub fn clear_completed(&self) -> Vec<TransferItem> {
+        let mut map = self.items.lock().unwrap();
+        map.retain(|_, i| i.state != TransferState::Completed && i.state != TransferState::Canceled);
+        let mut v: Vec<_> = map.values().cloned().collect();
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v
+    }
+
+    pub fn is_paused_or_canceled(&self, id: &str) -> bool {
+        self.items
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|i| matches!(i.state, TransferState::Paused | TransferState::Canceled))
+            .unwrap_or(false)
+    }
+
     pub fn get_received_bytes(&self, id: &str) -> u64 {
         self.items
             .lock()
@@ -270,6 +287,7 @@ async fn handle_connection(
                 "photos" => Some(FileCategory::Photos),
                 "videos" => Some(FileCategory::Videos),
                 "audio" => Some(FileCategory::Audio),
+                "documents" => Some(FileCategory::Documents),
                 "hidden" => Some(FileCategory::Hidden),
                 "all" | "" => Some(FileCategory::All),
                 _ => None,

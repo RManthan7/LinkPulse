@@ -35,26 +35,49 @@ export const App: React.FC = () => {
         />
 
         <main className="flex-1 p-4 md:p-6 max-w-6xl w-full mx-auto flex flex-col gap-6">
+          {store.statusNotice && (
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-dark-surface-container-high border border-dark-outline-variant text-xs font-mono text-dark-primary">
+              <span>{store.statusNotice}</span>
+              <button
+                type="button"
+                onClick={() => store.setStatusNotice(null)}
+                className="text-dark-on-surface-variant hover:text-dark-on-surface"
+                aria-label="Dismiss notice"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           {store.activeView === 'devices' && (
             <DevicesView
               device={store.activeDevice}
+              devices={store.devices}
               showHidden={store.showHidden}
+              realCounts={store.realCounts}
               onJump={store.jumpTo}
-              onQuickTransfer={() => store.setActiveView('files')}
+              onUnpair={store.unpairDevice}
+              onRefresh={store.refreshDevices}
             />
           )}
 
           {store.activeView === 'files' && (
             <FileManagerView
-              deviceName={store.activeDevice.name}
-              files={store.activeFiles}
+              device={store.activeDevice}
+              files={store.files}
+              currentPath={store.currentPath}
+              parentPath={store.parentPath}
+              loading={store.filesLoading}
+              error={store.filesError}
               showHidden={store.showHidden}
               onToggleHidden={store.setShowHidden}
               activeCategory={store.activeCategory}
               onSelectCategory={store.setActiveCategory}
+              onNavigate={(p) => store.refreshFiles(p)}
+              onRefresh={() => store.refreshFiles()}
               onCopyToPc={store.copyToPc}
               onDropFiles={store.dropFiles}
-              queuedNames={store.queuedNames}
+              onGoPair={() => store.setActiveView('pairing')}
             />
           )}
 
@@ -71,25 +94,29 @@ export const App: React.FC = () => {
           {store.activeView === 'mirror' && (
             <MirrorView
               device={store.activeDevice}
-              onToggleModule={(on) => store.toggleModule('scrcpy_mirror', on)}
+              tools={store.tools}
+              onGoPair={() => store.setActiveView('pairing')}
             />
           )}
 
           {store.activeView === 'webcam' && (
             <WebcamView
               device={store.activeDevice}
-              onToggleModule={(on) => store.toggleModule('webcam_mic', on)}
+              onGoPair={() => store.setActiveView('pairing')}
             />
           )}
 
-          {store.activeView === 'remote' && (
-            <RemoteView onToggleModule={(on) => store.toggleModule('pc_remote', on)} />
-          )}
+          {store.activeView === 'remote' && <RemoteView />}
 
           {store.activeView === 'pairing' && (
             <PairingView
               payload={store.pairing}
+              pairedDevices={store.devices}
+              discoveredDevices={store.discoveredDevices}
               onRegeneratePin={store.regeneratePin}
+              onConnectUsb={store.connectUsb}
+              onUnpair={store.unpairDevice}
+              onRefresh={store.refreshDevices}
             />
           )}
         </main>

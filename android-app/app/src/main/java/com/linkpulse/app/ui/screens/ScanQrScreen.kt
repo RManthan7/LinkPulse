@@ -44,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import com.linkpulse.app.data.LinkPulseUiState
@@ -65,13 +65,14 @@ fun ScanQrScreen(
     state: LinkPulseUiState,
     onBackToHub: () -> Unit,
     onToggleFlash: (Boolean) -> Unit,
-    onManualPair: (String) -> Unit,
+    onManualPair: (host: String, pin: String) -> Unit,
     onQrDetected: (String) -> Unit,
     onUsbFallback: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var showManualBox by remember { mutableStateOf(false) }
+    var hostInput by remember(state.discoveredPc?.host) { mutableStateOf(state.discoveredPc?.host.orEmpty()) }
     var pinInput by remember { mutableStateOf("") }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
 
@@ -96,7 +97,6 @@ fun ScanQrScreen(
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -158,7 +158,7 @@ fun ScanQrScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(240.dp)
+                    .size(230.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(LinkPulseColors.SurfaceContainerLowest)
                     .border(2.dp, LinkPulseColors.Primary, RoundedCornerShape(16.dp)),
@@ -238,7 +238,7 @@ fun ScanQrScreen(
             }
 
             Text(
-                text = "Point your camera at the QR code shown on your Windows PC app",
+                text = "Point your camera at the QR code shown in LinkPulse Desktop → Easy Pairing",
                 fontSize = 12.sp,
                 color = LinkPulseColors.OnSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -246,7 +246,7 @@ fun ScanQrScreen(
             )
         }
 
-        // Manual PIN + USB ADB Fallback Card
+        // Manual IP + 6-Digit PIN + USB ADB Fallback Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -267,7 +267,7 @@ fun ScanQrScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    "Enter 6-digit Pairing Code manually",
+                    "Enter PC IP & 6-digit PIN manually",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = LinkPulseColors.OnSurface
@@ -278,9 +278,43 @@ fun ScanQrScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(LinkPulseColors.SurfaceContainer)
-                        .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(12.dp))
+                        .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BasicTextField(
+                        value = hostInput,
+                        onValueChange = { hostInput = it },
+                        singleLine = true,
+                        cursorBrush = SolidColor(LinkPulseColors.Primary),
+                        textStyle = TextStyle(
+                            color = LinkPulseColors.OnSurface,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp
+                        ),
+                        decorationBox = { inner ->
+                            if (hostInput.isEmpty()) {
+                                Text(
+                                    "PC IP (e.g. 192.168.1.x)",
+                                    color = LinkPulseColors.OnSurfaceVariant.copy(alpha = 0.5f),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            inner()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LinkPulseColors.SurfaceContainer)
+                        .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(10.dp))
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -297,10 +331,10 @@ fun ScanQrScreen(
                         decorationBox = { inner ->
                             if (pinInput.isEmpty()) {
                                 Text(
-                                    "482-910",
+                                    "6-digit PIN",
                                     color = LinkPulseColors.OnSurfaceVariant.copy(alpha = 0.5f),
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 14.sp
+                                    fontSize = 13.sp
                                 )
                             }
                             inner()
@@ -311,7 +345,7 @@ fun ScanQrScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(LinkPulseColors.Primary)
-                            .clickable { onManualPair(pinInput) }
+                            .clickable { onManualPair(hostInput, pinInput) }
                             .padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
                         Text(

@@ -1,7 +1,8 @@
 use crate::protocol::{
-    now_ms, ConnectionMode, DeviceInfo, PairRequest, PairResponse, PairingPayload, ADB_REVERSE_PORT,
-    TRANSFER_HTTP_PORT,
+    now_ms, ConnectionMode, DeviceInfo, PairRequest, PairResponse, PairingPayload,
+    ADB_REVERSE_PORT, TRANSFER_HTTP_PORT, WEBCAM_TCP_PORT,
 };
+use crate::store::DeviceStore;
 use rand::Rng;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -10,6 +11,7 @@ use std::sync::{Arc, Mutex};
 pub struct PairingManager {
     pc_name: String,
     http_port: u16,
+    store: DeviceStore,
     inner: Arc<Mutex<PairingState>>,
 }
 
@@ -17,22 +19,25 @@ pub struct PairingManager {
 struct PairingState {
     pin: String,
     qr_nonce: String,
-    paired_devices: HashMap<String, DeviceInfo>,
     session_tokens: HashMap<String, String>, // token -> device_id
 }
 
 impl PairingManager {
-    pub fn new(pc_name: impl Into<String>, http_port: u16) -> Self {
-        let pin = generate_pin();
-        let qr_nonce = generate_token();
+    pub fn new(pc_name: impl Into<String>, http_port: u16, store: DeviceStore) -> Self {
+        let mut session_tokens = HashMap::new();
+        for dev in store.list() {
+            if let Some(tok) = dev.session_token {
+                session_tokens.insert(tok, dev.id);
+            }
+        }
         Self {
             pc_name: pc_name.into(),
             http_port,
+            store,
             inner: Arc::new(Mutex::new(PairingState {
-                pin,
-                qr_nonce,
-                paired_devices: HashMap::new(),
-                session_tokens: HashMap::new(),
+                pin: generate_pin(),
+                qr_nonce: generate_token(),
+                session_tokens,
             })),
         }
     }
@@ -72,6 +77,7 @@ impl PairingManager {
             port: self.http_port,
             pin: pin_fmt,
             usb_port: ADB_REVERSE_PORT,
+            webcam_port: WEBCAM_TCP_PORT,
             token: st.qr_nonce.clone(),
         }
     }
@@ -85,6 +91,7 @@ impl PairingManager {
                 peer_name: self.pc_name.clone(),
                 session_token: String::new(),
                 http_port: self.http_port,
+                webcam_port: WEBCAM_TCP_PORT,
                 message: Some("Invalid 6-digit pairing PIN".to_string()),
             };
         }
@@ -92,37 +99,51 @@ impl PairingManager {
         let token = generate_token();
         st.session_tokens
             .insert(token.clone(), req.device_id.clone());
+        drop(st);
+
         let mode = if remote_ip == "127.0.0.1" || remote_ip == "::1" {
             ConnectionMode::Usb
+        } else if remote_ip.starts_with("192.168.43.") || remote_ip.starts_with("192.168.137.") {
+            ConnectionMode::Hotspot
         } else {
             ConnectionMode::Wifi
         };
 
-        st.paired_devices.insert(
-            req.device_id.clone(),
-            DeviceInfo {
-                id: req.device_id,
-                name: req.device_name.clone(),
-                model: req.device_name,
-                platform: req.platform,
-                host: remote_ip,
-                port: TRANSFER_HTTP_PORT,
-                mode,
-                battery_pct: req.battery_pct,
-                free_bytes: req.free_bytes,
-                paired: true,
-                online: true,
-                last_seen_ms: now_ms(),
-            },
-        );
+        let existing = self.store.get(&req.device_id);
+        let device = DeviceInfo {
+            id: req.device_id,
+            name: req.device_name.clone(),
+            model: req.device_name,
+            platform: req.platform,
+            host: remote_ip,
+            port: TRANSFER_HTTP_PORT,
+            adb_serial: req.adb_serial.or_else(|| existing.and_then(|e| e.adb_serial)),
+            mode,
+            battery_pct: req.battery_pct,
+            free_bytes: req.free_bytes,
+            total_bytes: req.total_bytes,
+            session_token: Some(token.clone()),
+            paired: true,
+            online: true,
+            last_seen_ms: now_ms(),
+        };
+        self.store.upsert(device);
 
         PairResponse {
             paired: true,
             peer_name: self.pc_name.clone(),
             session_token: token,
             http_port: self.http_port,
+            webcam_port: WEBCAM_TCP_PORT,
             message: Some("Paired successfully".to_string()),
         }
+    }
+
+    pub fn unpair_device(&self, device_id: &str) -> bool {
+        let mut st = self.inner.lock().unwrap();
+        st.session_tokens.retain(|_, v| v != device_id);
+        drop(st);
+        self.store.remove(device_id)
     }
 
     pub fn is_valid_token(&self, token: &str) -> bool {
@@ -131,13 +152,7 @@ impl PairingManager {
     }
 
     pub fn paired_devices(&self) -> Vec<DeviceInfo> {
-        self.inner
-            .lock()
-            .unwrap()
-            .paired_devices
-            .values()
-            .cloned()
-            .collect()
+        self.store.list()
     }
 }
 

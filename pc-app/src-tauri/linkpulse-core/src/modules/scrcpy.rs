@@ -1,30 +1,130 @@
 use super::FeatureModule;
-use crate::protocol::ModuleStatus;
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::protocol::{ModuleStatus, ScrcpyDeviceStatus};
+use std::collections::HashMap;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 
-/// Phase 2 pluggable Scrcpy mirroring & control bridge.
-/// Keeps low-RAM presets (720p/1080p, 4-8 Mbps, 30-60 fps) tuned for Intel i3-2130.
+/// Phase 2 real Scrcpy mirroring & control manager supporting multiple phones simultaneously.
+#[derive(Clone)]
 pub struct ScrcpyMirrorModule {
-    active: AtomicBool,
+    sessions: Arc<Mutex<HashMap<String, ActiveScrcpy>>>,
+}
+
+struct ActiveScrcpy {
+    child: Child,
+    preset: String,
+    serial: String,
+}
+
+impl Default for ScrcpyMirrorModule {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ScrcpyMirrorModule {
     pub fn new() -> Self {
         Self {
-            active: AtomicBool::new(false),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    pub fn build_command_args(serial: &str, max_size: u16, bit_rate: &str, max_fps: u8) -> Vec<String> {
-        vec![
-            "-s".into(),
-            serial.into(),
-            format!("--max-size={max_size}"),
-            format!("--video-bit-rate={bit_rate}"),
-            format!("--max-fps={max_fps}"),
-            "--no-audio".into(),
-            "--window-title=LinkPulse Mirror".into(),
-        ]
+    pub fn build_command_args(serial: &str, preset: &str, device_name: &str) -> Vec<String> {
+        let (max_size, bit_rate, max_fps) = match preset {
+            "eco" => (Some(720), "4M", 30),
+            "sharp" => (None, "12M", 60),
+            _ => (Some(1080), "8M", 60), // balanced
+        };
+        let mut args = vec!["-s".to_string(), serial.to_string()];
+        if let Some(sz) = max_size {
+            args.push(format!("--max-size={sz}"));
+        }
+        args.push(format!("--video-bit-rate={bit_rate}"));
+        args.push(format!("--max-fps={max_fps}"));
+        args.push("--no-audio".into());
+        args.push(format!("--window-title=LinkPulse — {device_name}"));
+        args
+    }
+
+    pub fn start_for_device(
+        &self,
+        device_id: &str,
+        serial: &str,
+        device_name: &str,
+        preset: &str,
+    ) -> Result<ScrcpyDeviceStatus, String> {
+        // Stop existing session for this device if already running
+        let _ = self.stop_for_device(device_id);
+
+        let args = Self::build_command_args(serial, preset, device_name);
+        let child = Command::new("scrcpy")
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    "scrcpy is not installed or not on PATH. Install scrcpy (winget install Genymobile.scrcpy) to enable screen mirroring.".to_string()
+                } else {
+                    format!("Failed to launch scrcpy: {e}")
+                }
+            })?;
+
+        let mut map = self.sessions.lock().unwrap();
+        map.insert(
+            device_id.to_string(),
+            ActiveScrcpy {
+                child,
+                preset: preset.to_string(),
+                serial: serial.to_string(),
+            },
+        );
+        Ok(ScrcpyDeviceStatus {
+            device_id: device_id.to_string(),
+            running: true,
+            preset: preset.to_string(),
+            message: format!("scrcpy active for {device_name} ({serial}, {preset})"),
+        })
+    }
+
+    pub fn stop_for_device(&self, device_id: &str) -> Result<ScrcpyDeviceStatus, String> {
+        let mut map = self.sessions.lock().unwrap();
+        if let Some(mut sess) = map.remove(device_id) {
+            let _ = sess.child.kill();
+            let _ = sess.child.wait();
+        }
+        Ok(ScrcpyDeviceStatus {
+            device_id: device_id.to_string(),
+            running: false,
+            preset: String::new(),
+            message: "Mirror stopped".to_string(),
+        })
+    }
+
+    pub fn status_for_device(&self, device_id: &str) -> ScrcpyDeviceStatus {
+        let mut map = self.sessions.lock().unwrap();
+        if let Some(sess) = map.get_mut(device_id) {
+            match sess.child.try_wait() {
+                Ok(None) => {
+                    return ScrcpyDeviceStatus {
+                        device_id: device_id.to_string(),
+                        running: true,
+                        preset: sess.preset.clone(),
+                        message: format!("scrcpy running ({}, {})", sess.serial, sess.preset),
+                    };
+                }
+                _ => {
+                    map.remove(device_id);
+                }
+            }
+        }
+        ScrcpyDeviceStatus {
+            device_id: device_id.to_string(),
+            running: false,
+            preset: "balanced".to_string(),
+            message: "Idle".to_string(),
+        }
     }
 }
 
@@ -42,27 +142,30 @@ impl FeatureModule for ScrcpyMirrorModule {
     }
 
     fn status(&self) -> ModuleStatus {
-        let on = self.active.load(Ordering::Relaxed);
+        let count = self.sessions.lock().unwrap().len();
         ModuleStatus {
             id: self.id().into(),
             name: self.name().into(),
             phase: 2,
-            state: if on { "armed".into() } else { "standby".into() },
-            summary: if on {
-                "Scrcpy bridge armed (Phase 2 subprocess launcher)".into()
+            state: if count > 0 { "active".into() } else { "standby".into() },
+            summary: if count > 0 {
+                format!("{count} active scrcpy mirror session(s)")
             } else {
-                "Ready for Phase 2 Scrcpy binary integration".into()
+                "Ready — launches scrcpy for selected USB/Wi-Fi ADB device".into()
             },
         }
     }
 
     fn start(&self) -> Result<ModuleStatus, String> {
-        self.active.store(true, Ordering::Relaxed);
         Ok(self.status())
     }
 
     fn stop(&self) -> Result<ModuleStatus, String> {
-        self.active.store(false, Ordering::Relaxed);
+        let mut map = self.sessions.lock().unwrap();
+        for (_, mut sess) in map.drain() {
+            let _ = sess.child.kill();
+            let _ = sess.child.wait();
+        }
         Ok(self.status())
     }
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatBytes, pct } from '../lib/format';
+import { formatBytes, formatSpeed, pct } from '../lib/format';
 import type { TransferItem } from '../types';
 
 interface TransferQueueViewProps {
@@ -17,7 +17,7 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
   onTogglePauseItem,
   onClearCompleted,
 }) => {
-  const hasCompleted = items.some((i) => i.state === 'completed');
+  const hasCompleted = items.some((i) => i.state === 'completed' || i.state === 'canceled');
 
   return (
     <section className="flex flex-col gap-5">
@@ -42,8 +42,9 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
           <button
             id="d-pause-btn"
             type="button"
+            disabled={items.length === 0}
             onClick={onTogglePauseAll}
-            className="px-4 py-2 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary text-sm font-medium transition-colors"
+            className="px-4 py-2 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary disabled:opacity-40 text-sm font-medium transition-colors"
           >
             {allPaused ? 'Resume All' : 'Pause All'}
           </button>
@@ -51,8 +52,14 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
       </div>
 
       {items.length === 0 ? (
-        <div className="p-10 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant text-center text-sm text-dark-on-surface-variant">
-          No transfers queued. Send files from the File Manager or drag &amp; drop them in.
+        <div className="p-12 rounded-2xl bg-dark-surface-container-low border border-dashed border-dark-outline-variant flex flex-col items-center gap-2.5 text-center">
+          <span className="material-symbols-outlined text-3xl text-dark-on-surface-variant/50">
+            swap_horiz
+          </span>
+          <h2 className="font-semibold text-base">Transfer queue is empty</h2>
+          <p className="text-sm text-dark-on-surface-variant max-w-sm">
+            Real uploads and downloads from your paired phones will appear here with live calculated MB/s speed.
+          </p>
         </div>
       ) : (
         <div className="flex flex-col gap-3">
@@ -60,16 +67,17 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
             const progress = pct(item.transferredBytes, item.totalBytes);
             const isPaused = item.state === 'paused';
             const isDone = item.state === 'completed';
+            const isFailed = item.state === 'failed';
 
             const statusColor = isDone
               ? 'text-status-connected'
-              : isPaused
+              : isPaused || isFailed
                 ? 'text-status-warning'
                 : 'text-dark-primary';
 
             const barColor = isDone
               ? 'bg-status-connected'
-              : isPaused
+              : isPaused || isFailed
                 ? 'bg-status-warning'
                 : 'bg-dark-primary';
 
@@ -77,7 +85,11 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
               ? 'Done'
               : isPaused
                 ? `Paused • ${progress}%`
-                : `${progress}% • ${item.speedMbps.toFixed(1)} MB/s`;
+                : isFailed
+                  ? 'Failed'
+                  : item.state === 'queued'
+                    ? 'Queued'
+                    : `${progress}% • ${formatSpeed(item.speedMbps)}`;
 
             return (
               <div
@@ -120,7 +132,7 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
                   />
                 </div>
 
-                <div className="flex justify-between text-xs text-dark-on-surface-variant font-mono tabular-nums">
+                <div className="flex flex-wrap justify-between gap-2 text-xs text-dark-on-surface-variant font-mono tabular-nums">
                   <span>
                     {item.direction === 'upload' ? 'PC → Phone' : 'Phone → PC'} • {item.targetPath}
                   </span>
@@ -128,6 +140,9 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
                     {formatBytes(item.transferredBytes)} / {formatBytes(item.totalBytes)}
                   </span>
                 </div>
+                {item.error && (
+                  <p className="text-xs font-mono text-status-warning">{item.error}</p>
+                )}
               </div>
             );
           })}

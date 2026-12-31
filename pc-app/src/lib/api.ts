@@ -1,4 +1,14 @@
-import type { FileCategory, FileEntry, ModuleStatus, PairingPayload, TransferItem } from '../types';
+import type {
+  DeviceInfo,
+  EnvironmentTools,
+  FileCategory,
+  FileEntry,
+  ModuleStatus,
+  PairingPayload,
+  ScrcpyDeviceStatus,
+  TransferItem,
+  WebcamStreamStatus,
+} from '../types';
 
 declare global {
   interface Window {
@@ -14,82 +24,147 @@ export function isTauriRuntime(): boolean {
 
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const fn = window.__TAURI_INTERNALS__?.invoke;
-  if (!fn) throw new Error('Tauri runtime not available');
+  if (!fn) throw new Error('Tauri desktop runtime is not active');
   return fn<T>(cmd, args);
+}
+
+interface RawDeviceInfo {
+  id: string;
+  name: string;
+  model: string;
+  platform: string;
+  host: string;
+  port: number;
+  adb_serial?: string | null;
+  mode: DeviceInfo['mode'];
+  battery_pct: number | null;
+  free_bytes: number | null;
+  total_bytes: number | null;
+  paired: boolean;
+  online: boolean;
+  last_seen_ms: number;
+}
+
+function mapDevice(raw: RawDeviceInfo): DeviceInfo {
+  return {
+    id: raw.id,
+    name: raw.name,
+    model: raw.model,
+    platform: raw.platform,
+    host: raw.host,
+    port: raw.port,
+    adbSerial: raw.adb_serial ?? null,
+    mode: raw.mode,
+    batteryPct: raw.battery_pct,
+    freeBytes: raw.free_bytes,
+    totalBytes: raw.total_bytes,
+    paired: raw.paired,
+    online: raw.online,
+    lastSeenMs: raw.last_seen_ms,
+  };
+}
+
+interface RawPairingPayload {
+  v: number;
+  name: string;
+  host: string;
+  port: number;
+  pin: string;
+  usb_port: number;
+  webcam_port: number;
+  token: string;
+}
+
+function mapPairing(raw: RawPairingPayload): PairingPayload {
+  return {
+    v: raw.v,
+    name: raw.name,
+    host: raw.host,
+    port: raw.port,
+    pin: raw.pin,
+    usbPort: raw.usb_port,
+    webcamPort: raw.webcam_port,
+    token: raw.token,
+  };
+}
+
+export async function fetchPairedDevices(): Promise<DeviceInfo[]> {
+  if (!isTauriRuntime()) return [];
+  const raw = await tauriInvoke<RawDeviceInfo[]>('get_devices');
+  return raw.map(mapDevice);
+}
+
+export async function scanAvailableDevices(): Promise<DeviceInfo[]> {
+  if (!isTauriRuntime()) return [];
+  const raw = await tauriInvoke<RawDeviceInfo[]>('scan_available_devices');
+  return raw.map(mapDevice);
+}
+
+export async function connectUsbDevice(serial: string): Promise<DeviceInfo> {
+  const raw = await tauriInvoke<RawDeviceInfo>('connect_usb_device', { serial });
+  return mapDevice(raw);
+}
+
+export async function removePairedDevice(deviceId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return tauriInvoke<boolean>('remove_device', { deviceId });
 }
 
 export async function fetchPairingPayload(): Promise<PairingPayload | null> {
   if (!isTauriRuntime()) return null;
-  try {
-    const raw = await tauriInvoke<{
-      v: number;
-      name: string;
-      host: string;
-      port: number;
-      pin: string;
-      usb_port: number;
-      token: string;
-    }>('get_pairing_payload');
-    return {
-      v: raw.v,
-      name: raw.name,
-      host: raw.host,
-      port: raw.port,
-      pin: raw.pin,
-      usbPort: raw.usb_port,
-      token: raw.token,
-    };
-  } catch {
-    return null;
-  }
+  const raw = await tauriInvoke<RawPairingPayload>('get_pairing_payload');
+  return mapPairing(raw);
 }
 
 export async function regeneratePinOnHost(): Promise<PairingPayload | null> {
   if (!isTauriRuntime()) return null;
-  try {
-    const raw = await tauriInvoke<{
-      v: number;
-      name: string;
-      host: string;
-      port: number;
-      pin: string;
-      usb_port: number;
-      token: string;
-    }>('regenerate_pairing_pin');
-    return {
-      v: raw.v,
-      name: raw.name,
-      host: raw.host,
-      port: raw.port,
-      pin: raw.pin,
-      usbPort: raw.usb_port,
-      token: raw.token,
-    };
-  } catch {
-    return null;
-  }
+  const raw = await tauriInvoke<RawPairingPayload>('regenerate_pairing_pin');
+  return mapPairing(raw);
 }
 
-export async function browseHostFiles(
+export async function fetchEnvironmentTools(): Promise<EnvironmentTools | null> {
+  if (!isTauriRuntime()) return null;
+  const raw = await tauriInvoke<{
+    adb_available: boolean;
+    adb_version: string | null;
+    scrcpy_available: boolean;
+    scrcpy_version: string | null;
+    receive_dir: string;
+  }>('get_environment_tools');
+  return {
+    adbAvailable: raw.adb_available,
+    adbVersion: raw.adb_version,
+    scrcpyAvailable: raw.scrcpy_available,
+    scrcpyVersion: raw.scrcpy_version,
+    receiveDir: raw.receive_dir,
+  };
+}
+
+export async function browsePhoneFiles(
+  deviceId: string,
   path: string,
   showHidden: boolean,
   category?: FileCategory,
-): Promise<FileEntry[] | null> {
-  if (!isTauriRuntime()) return null;
-  try {
-    const res = await tauriInvoke<{
-      entries: Array<{
-        name: string;
-        path: string;
-        is_dir: boolean;
-        is_hidden: boolean;
-        category: FileCategory;
-        size_bytes: number;
-        modified_ms: number;
-        mime_type: string;
-      }>;
-    }>('browse_files', { path, showHidden, category });
-    return res.entries.map((e) => ({
+): Promise<{ path: string; parent: string | null; entries: FileEntry[] }> {
+  const res = await tauriInvoke<{
+    path: string;
+    parent: string | null;
+    entries: Array<{
+      name: string;
+      path: string;
+      is_dir: boolean;
+      is_hidden: boolean;
+      category: FileCategory;
+      size_bytes: number;
+      modified_ms: number;
+      mime_type: string;
+    }>;
+  }>('browse_phone_files', { deviceId, path, showHidden, category });
+
+  return {
+    path: res.path,
+    parent: res.parent,
+    entries: res.entries.map((e) => ({
       name: e.name,
       path: e.path,
       isDir: e.is_dir,
@@ -98,61 +173,210 @@ export async function browseHostFiles(
       sizeBytes: e.size_bytes,
       modifiedMs: e.modified_ms,
       mimeType: e.mime_type,
-    }));
-  } catch {
-    return null;
-  }
+    })),
+  };
+}
+
+export async function browseHostFiles(
+  path: string,
+  showHidden: boolean,
+  category?: FileCategory,
+): Promise<{ path: string; parent: string | null; entries: FileEntry[] } | null> {
+  if (!isTauriRuntime()) return null;
+  const res = await tauriInvoke<{
+    path: string;
+    parent: string | null;
+    entries: Array<{
+      name: string;
+      path: string;
+      is_dir: boolean;
+      is_hidden: boolean;
+      category: FileCategory;
+      size_bytes: number;
+      modified_ms: number;
+      mime_type: string;
+    }>;
+  }>('browse_files', { path, showHidden, category });
+
+  return {
+    path: res.path,
+    parent: res.parent,
+    entries: res.entries.map((e) => ({
+      name: e.name,
+      path: e.path,
+      isDir: e.is_dir,
+      isHidden: e.is_hidden,
+      category: e.category,
+      sizeBytes: e.size_bytes,
+      modifiedMs: e.modified_ms,
+      mimeType: e.mime_type,
+    })),
+  };
+}
+
+export async function queuePhoneDownload(
+  deviceId: string,
+  remotePath: string,
+  fileName: string,
+  sizeBytes: number,
+): Promise<string> {
+  return tauriInvoke<string>('queue_download', { deviceId, remotePath, fileName, sizeBytes });
+}
+
+export async function queuePhoneUpload(deviceId: string, localPath: string): Promise<string> {
+  return tauriInvoke<string>('queue_upload', { deviceId, localPath });
+}
+
+export async function fetchHostTransfers(): Promise<TransferItem[]> {
+  if (!isTauriRuntime()) return [];
+  const list = await tauriInvoke<
+    Array<{
+      id: string;
+      name: string;
+      source_path: string;
+      target_path: string;
+      direction: 'upload' | 'download';
+      total_bytes: number;
+      transferred_bytes: number;
+      speed_mbps: number;
+      state: TransferItem['state'];
+      device_id: string;
+      error?: string | null;
+    }>
+  >('get_transfers');
+  return list.map((i) => ({
+    id: i.id,
+    name: i.name,
+    sourcePath: i.source_path,
+    targetPath: i.target_path,
+    direction: i.direction,
+    totalBytes: i.total_bytes,
+    transferredBytes: i.transferred_bytes,
+    speedMbps: i.speed_mbps,
+    state: i.state,
+    deviceId: i.device_id,
+    error: i.error ?? null,
+  }));
 }
 
 export async function setHostTransferPaused(id: string, paused: boolean): Promise<void> {
   if (!isTauriRuntime()) return;
-  await tauriInvoke('set_transfer_paused', { id, paused }).catch(() => {});
+  await tauriInvoke('set_transfer_paused', { id, paused });
 }
 
 export async function setAllHostTransfersPaused(paused: boolean): Promise<void> {
   if (!isTauriRuntime()) return;
-  await tauriInvoke('set_all_transfers_paused', { paused }).catch(() => {});
+  await tauriInvoke('set_all_transfers_paused', { paused });
+}
+
+export async function clearHostCompletedTransfers(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await tauriInvoke('clear_completed_transfers');
+}
+
+export async function startScrcpySession(
+  deviceId: string,
+  preset: 'eco' | 'balanced' | 'sharp',
+): Promise<ScrcpyDeviceStatus> {
+  const raw = await tauriInvoke<{
+    device_id: string;
+    running: boolean;
+    preset: string;
+    message: string;
+  }>('start_scrcpy', { deviceId, preset });
+  return {
+    deviceId: raw.device_id,
+    running: raw.running,
+    preset: raw.preset,
+    message: raw.message,
+  };
+}
+
+export async function stopScrcpySession(deviceId: string): Promise<ScrcpyDeviceStatus> {
+  const raw = await tauriInvoke<{
+    device_id: string;
+    running: boolean;
+    preset: string;
+    message: string;
+  }>('stop_scrcpy', { deviceId });
+  return {
+    deviceId: raw.device_id,
+    running: raw.running,
+    preset: raw.preset,
+    message: raw.message,
+  };
+}
+
+export async function fetchScrcpyStatus(deviceId: string): Promise<ScrcpyDeviceStatus | null> {
+  if (!isTauriRuntime()) return null;
+  const raw = await tauriInvoke<{
+    device_id: string;
+    running: boolean;
+    preset: string;
+    message: string;
+  }>('get_scrcpy_status', { deviceId });
+  return {
+    deviceId: raw.device_id,
+    running: raw.running,
+    preset: raw.preset,
+    message: raw.message,
+  };
+}
+
+export async function sendDeviceControl(deviceId: string, action: string): Promise<string> {
+  return tauriInvoke<string>('send_device_control', { deviceId, action });
+}
+
+export async function fetchWebcamStatus(deviceId: string): Promise<WebcamStreamStatus | null> {
+  if (!isTauriRuntime()) return null;
+  const raw = await tauriInvoke<{
+    device_id: string;
+    active: boolean;
+    lens: string;
+    resolution: string;
+    fps: number;
+    bitrate_mbps: number;
+    audio_active: boolean;
+    audio_sample_rate: number;
+    audio_level_pct: number;
+    last_frame_ms: number;
+  }>('get_webcam_status', { deviceId });
+  return {
+    deviceId: raw.device_id,
+    active: raw.active,
+    lens: raw.lens,
+    resolution: raw.resolution,
+    fps: raw.fps,
+    bitrateMbps: raw.bitrate_mbps,
+    audioActive: raw.audio_active,
+    audioSampleRate: raw.audio_sample_rate,
+    audioLevelPct: raw.audio_level_pct,
+    lastFrameMs: raw.last_frame_ms,
+  };
+}
+
+export async function fetchWebcamFrame(deviceId: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return tauriInvoke<string | null>('get_webcam_frame', { deviceId });
+}
+
+export async function setPhoneWebcamEnabled(
+  deviceId: string,
+  enabled: boolean,
+  lens: 'rear' | 'front',
+  resolution: '720p' | '1080p',
+  micEnabled: boolean,
+): Promise<string> {
+  return tauriInvoke<string>('set_webcam_enabled', {
+    deviceId,
+    enabled,
+    lens,
+    resolution,
+    micEnabled,
+  });
 }
 
 export async function toggleHostModule(id: string, enabled: boolean): Promise<ModuleStatus | null> {
   if (!isTauriRuntime()) return null;
-  try {
-    return await tauriInvoke<ModuleStatus>('toggle_module', { id, enabled });
-  } catch {
-    return null;
-  }
-}
-
-export async function fetchHostTransfers(): Promise<TransferItem[] | null> {
-  if (!isTauriRuntime()) return null;
-  try {
-    const list = await tauriInvoke<
-      Array<{
-        id: string;
-        name: string;
-        source_path: string;
-        target_path: string;
-        direction: 'upload' | 'download';
-        total_bytes: number;
-        transferred_bytes: number;
-        speed_mbps: number;
-        state: TransferItem['state'];
-        device_id: string;
-      }>
-    >('get_transfers');
-    return list.map((i) => ({
-      id: i.id,
-      name: i.name,
-      sourcePath: i.source_path,
-      targetPath: i.target_path,
-      direction: i.direction,
-      totalBytes: i.total_bytes,
-      transferredBytes: i.transferred_bytes,
-      speedMbps: i.speed_mbps,
-      state: i.state,
-      deviceId: i.device_id,
-    }));
-  } catch {
-    return null;
-  }
+  return tauriInvoke<ModuleStatus>('toggle_module', { id, enabled });
 }

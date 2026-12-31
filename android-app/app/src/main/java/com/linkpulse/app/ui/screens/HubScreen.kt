@@ -1,5 +1,9 @@
 package com.linkpulse.app.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,10 +25,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Phonelink
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -37,10 +43,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.linkpulse.app.core.FileBrowser
 import com.linkpulse.app.data.ConnectionMode
 import com.linkpulse.app.data.FileCategory
 import com.linkpulse.app.data.LinkPulseUiState
@@ -54,8 +63,19 @@ fun HubScreen(
     onToggleCategory: (FileCategory) -> Unit,
     onSendSelected: () -> Unit,
     onToggleWebcam: (Boolean) -> Unit,
+    onSetWebcamConfig: (lens: String, resolution: String) -> Unit,
     onToggleMirror: (Boolean) -> Unit,
+    onGoScanQr: () -> Unit,
+    onUnpairPc: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val camMicLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        if (perms[Manifest.permission.CAMERA] == true) {
+            onToggleWebcam(true)
+        }
+    }
     val activeTransfer = state.queue.firstOrNull()
 
     Column(
@@ -65,6 +85,40 @@ fun HubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Unpaired PC Banner
+        if (state.pairedPc == null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(LinkPulseColors.SurfaceContainerLow)
+                    .border(1.dp, LinkPulseColors.Primary.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                    .clickable(onClick = onGoScanQr)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "No PC paired yet",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LinkPulseColors.OnSurface
+                    )
+                    Text(
+                        "Scan QR code, enter PIN, or plug in USB to pair",
+                        fontSize = 12.sp,
+                        color = LinkPulseColors.OnSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Outlined.QrCodeScanner,
+                    contentDescription = "Pair PC",
+                    tint = LinkPulseColors.Primary
+                )
+            }
+        }
+
         // Connection Mode pills
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Connection Mode", fontSize = 12.sp, color = LinkPulseColors.OnSurfaceVariant)
@@ -120,7 +174,7 @@ fun HubScreen(
                         color = LinkPulseColors.OnSurface
                     )
                     Text(
-                        "Select categories to share with Windows",
+                        "Select real storage categories to send",
                         fontSize = 12.sp,
                         color = LinkPulseColors.OnSurfaceVariant
                     )
@@ -136,6 +190,7 @@ fun HubScreen(
                 FileCategory.PHOTOS to Icons.Outlined.PhotoLibrary,
                 FileCategory.VIDEOS to Icons.Outlined.Movie,
                 FileCategory.AUDIO to Icons.Outlined.MusicNote,
+                FileCategory.DOCUMENTS to Icons.Outlined.Description,
                 FileCategory.HIDDEN to Icons.Outlined.VisibilityOff,
             )
 
@@ -168,7 +223,7 @@ fun HubScreen(
                                     imageVector = icon,
                                     contentDescription = cat.label,
                                     tint = LinkPulseColors.Primary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
@@ -179,12 +234,15 @@ fun HubScreen(
                                 )
                             }
                         }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
 
             Button(
-                onClick = onSendSelected,
+                onClick = if (state.pairedPc == null) onGoScanQr else onSendSelected,
                 modifier = Modifier.fillMaxWidth().height(44.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -199,15 +257,18 @@ fun HubScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (state.selectedCategories.isEmpty()) "Send to Windows PC"
-                    else "Send ${state.selectedCategories.size} Selected to PC",
+                    text = when {
+                        state.pairedPc == null -> "Pair Windows PC"
+                        state.selectedCategories.isEmpty() -> "Select categories above"
+                        else -> "Send ${state.selectedCategories.size} Selected to PC"
+                    },
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
         }
 
-        // Active Transfer Card
+        // Active Transfer Card (only when a real transfer exists)
         if (activeTransfer != null) {
             Column(
                 modifier = Modifier
@@ -223,8 +284,8 @@ fun HubScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Sending 1 of ${state.queue.size}",
-                        fontSize = 14.sp,
+                        text = activeTransfer.name,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = LinkPulseColors.OnSurface
                     )
@@ -251,14 +312,15 @@ fun HubScreen(
                     )
                 }
                 Text(
-                    text = "${activeTransfer.name} • ${activeTransfer.progressLabel}",
-                    fontSize = 12.sp,
+                    text = "${FileBrowser.formatBytes(activeTransfer.transferredBytes)} / ${FileBrowser.formatBytes(activeTransfer.totalBytes)}",
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
                     color = LinkPulseColors.OnSurfaceVariant
                 )
             }
         }
 
-        // Webcam & Mic + App Mirror Toggles Card
+        // Phase 3 Webcam & Mic + Phase 2 App Mirror Toggles Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -273,7 +335,7 @@ fun HubScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Icon(
                         imageVector = Icons.Outlined.Videocam,
                         contentDescription = null,
@@ -288,16 +350,39 @@ fun HubScreen(
                             color = LinkPulseColors.OnSurface
                         )
                         Text(
-                            if (state.webcamMicEnabled) "1080p Rear Lens Active" else "Standby",
-                            fontSize = 12.sp,
+                            state.webcamStatus,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
                             color = LinkPulseColors.OnSurfaceVariant
                         )
                     }
                 }
                 LinkPulseSwitch(
                     checked = state.webcamMicEnabled,
-                    onCheckedChange = onToggleWebcam
+                    onCheckedChange = { enable ->
+                        if (enable) {
+                            val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                                PackageManager.PERMISSION_GRANTED
+                            val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                                PackageManager.PERMISSION_GRANTED
+                            if (hasCam && hasMic) {
+                                onToggleWebcam(true)
+                            } else {
+                                camMicLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+                            }
+                        } else {
+                            onToggleWebcam(false)
+                        }
+                    }
                 )
+            }
+
+            // Lens & Resolution selectors
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallChip("Rear", state.webcamLens == "rear") { onSetWebcamConfig("rear", state.webcamResolution) }
+                SmallChip("Front", state.webcamLens == "front") { onSetWebcamConfig("front", state.webcamResolution) }
+                SmallChip("720p", state.webcamResolution == "720p") { onSetWebcamConfig(state.webcamLens, "720p") }
+                SmallChip("1080p", state.webcamResolution == "1080p") { onSetWebcamConfig(state.webcamLens, "1080p") }
             }
 
             HorizontalDivider(color = LinkPulseColors.OutlineVariant, thickness = 1.dp)
@@ -322,7 +407,7 @@ fun HubScreen(
                             color = LinkPulseColors.OnSurface
                         )
                         Text(
-                            "Control phone from Windows",
+                            "Permit Scrcpy control from PC",
                             fontSize = 12.sp,
                             color = LinkPulseColors.OnSurfaceVariant
                         )
@@ -334,5 +419,47 @@ fun HubScreen(
                 )
             }
         }
+
+        if (state.pairedPc != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onUnpairPc)
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Remove / Unpair ${state.pairedPc.name}",
+                    fontSize = 12.sp,
+                    color = LinkPulseColors.StatusWarning,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) LinkPulseColors.Primary else LinkPulseColors.SurfaceContainer)
+            .border(
+                1.dp,
+                if (selected) LinkPulseColors.Primary else LinkPulseColors.OutlineVariant,
+                RoundedCornerShape(8.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (selected) LinkPulseColors.OnPrimary else LinkPulseColors.OnSurfaceVariant
+        )
     }
 }

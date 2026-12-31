@@ -9,7 +9,7 @@ export type NavView =
 
 export type ConnectionMode = 'usb' | 'wifi' | 'hotspot' | 'bluetooth' | 'internet';
 
-export type FileCategory = 'all' | 'photos' | 'videos' | 'audio' | 'hidden' | 'other';
+export type FileCategory = 'all' | 'photos' | 'videos' | 'audio' | 'documents' | 'hidden' | 'other';
 
 export interface DeviceInfo {
   id: string;
@@ -18,18 +18,14 @@ export interface DeviceInfo {
   platform: string;
   host: string;
   port: number;
+  adbSerial?: string | null;
   mode: ConnectionMode;
-  batteryPct: number;
-  freeBytes: number;
+  batteryPct: number | null;
+  freeBytes: number | null;
+  totalBytes: number | null;
   paired: boolean;
   online: boolean;
-  connectionLabel: string;
-  counts: {
-    photos: { count: number; sizeLabel: string };
-    videos: { count: number; sizeLabel: string };
-    audio: { count: number; sizeLabel: string };
-    hidden: { count: number; sizeLabel: string };
-  };
+  lastSeenMs: number;
 }
 
 export interface FileEntry {
@@ -56,6 +52,7 @@ export interface TransferItem {
   speedMbps: number;
   state: TransferState;
   deviceId: string;
+  error?: string | null;
 }
 
 export interface PairingPayload {
@@ -65,7 +62,36 @@ export interface PairingPayload {
   port: number;
   pin: string;
   usbPort: number;
+  webcamPort: number;
   token: string;
+}
+
+export interface EnvironmentTools {
+  adbAvailable: boolean;
+  adbVersion: string | null;
+  scrcpyAvailable: boolean;
+  scrcpyVersion: string | null;
+  receiveDir: string;
+}
+
+export interface ScrcpyDeviceStatus {
+  deviceId: string;
+  running: boolean;
+  preset: string;
+  message: string;
+}
+
+export interface WebcamStreamStatus {
+  deviceId: string;
+  active: boolean;
+  lens: string;
+  resolution: string;
+  fps: number;
+  bitrateMbps: number;
+  audioActive: boolean;
+  audioSampleRate: number;
+  audioLevelPct: number;
+  lastFrameMs: number;
 }
 
 export interface ModuleStatus {
@@ -76,10 +102,10 @@ export interface ModuleStatus {
   summary: string;
 }
 
-export const MODE_SPEED_LABELS: Record<ConnectionMode, { label: string; speed: string }> = {
-  usb: { label: 'USB', speed: '142.8 MB/s' },
-  wifi: { label: 'Wi-Fi', speed: '86.4 MB/s' },
-  hotspot: { label: 'Hotspot', speed: '64.2 MB/s' },
-  bluetooth: { label: 'Bluetooth', speed: '2.4 MB/s' },
-  internet: { label: 'Internet', speed: '18.6 MB/s' },
+export const MODE_LABELS: Record<ConnectionMode, string> = {
+  usb: 'USB',
+  wifi: 'Wi-Fi',
+  hotspot: 'Hotspot',
+  bluetooth: 'Bluetooth',
+  internet: 'Internet',
 };

@@ -2,10 +2,11 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const PROTOCOL_MAGIC: &str = "LINKPULSE_V1";
-pub const PROTOCOL_VERSION: &str = "1.0.0";
+pub const PROTOCOL_VERSION: &str = "2.0.0";
 pub const DISCOVERY_UDP_PORT: u16 = 47777;
 pub const TRANSFER_HTTP_PORT: u16 = 47778;
 pub const ADB_REVERSE_PORT: u16 = 47779;
+pub const WEBCAM_TCP_PORT: u16 = 47780;
 pub const DEFAULT_CHUNK_SIZE: usize = 1024 * 1024; // 1 MB — keeps RAM footprint tiny on 8 GB PCs
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub enum FileCategory {
     Photos,
     Videos,
     Audio,
+    Documents,
     Hidden,
     Other,
 }
@@ -44,6 +46,8 @@ pub struct DiscoveryBeacon {
     #[serde(default)]
     pub free_bytes: Option<u64>,
     #[serde(default)]
+    pub total_bytes: Option<u64>,
+    #[serde(default)]
     pub model: Option<String>,
 }
 
@@ -55,9 +59,14 @@ pub struct DeviceInfo {
     pub platform: String,
     pub host: String,
     pub port: u16,
+    #[serde(default)]
+    pub adb_serial: Option<String>,
     pub mode: ConnectionMode,
-    pub battery_pct: u8,
-    pub free_bytes: u64,
+    pub battery_pct: Option<u8>,
+    pub free_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    #[serde(default)]
+    pub session_token: Option<String>,
     pub paired: bool,
     pub online: bool,
     pub last_seen_ms: u64,
@@ -124,6 +133,7 @@ pub struct PairingPayload {
     pub port: u16,
     pub pin: String,
     pub usb_port: u16,
+    pub webcam_port: u16,
     pub token: String,
 }
 
@@ -134,9 +144,13 @@ pub struct PairRequest {
     pub device_name: String,
     pub platform: String,
     #[serde(default)]
-    pub battery_pct: u8,
+    pub battery_pct: Option<u8>,
     #[serde(default)]
-    pub free_bytes: u64,
+    pub free_bytes: Option<u64>,
+    #[serde(default)]
+    pub total_bytes: Option<u64>,
+    #[serde(default)]
+    pub adb_serial: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +159,7 @@ pub struct PairResponse {
     pub peer_name: String,
     pub session_token: String,
     pub http_port: u16,
+    pub webcam_port: u16,
     pub message: Option<String>,
 }
 
@@ -157,12 +172,43 @@ pub struct ModuleStatus {
     pub summary: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvironmentTools {
+    pub adb_available: bool,
+    pub adb_version: Option<String>,
+    pub scrcpy_available: bool,
+    pub scrcpy_version: Option<String>,
+    pub receive_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScrcpyDeviceStatus {
+    pub device_id: String,
+    pub running: bool,
+    pub preset: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebcamStreamStatus {
+    pub device_id: String,
+    pub active: bool,
+    pub lens: String,
+    pub resolution: String,
+    pub fps: f64,
+    pub bitrate_mbps: f64,
+    pub audio_active: bool,
+    pub audio_sample_rate: u32,
+    pub audio_level_pct: u8,
+    pub last_frame_ms: u64,
+}
+
 /// Returns true if a filename is a dotfile (starts with `.` and is not `.` or `..`).
 pub fn is_dotfile_name(name: &str) -> bool {
     name.starts_with('.') && name != "." && name != ".."
 }
 
-/// Classifies a file entry into Photos, Videos, Audio, Hidden, or Other.
+/// Classifies a file entry into Photos, Videos, Audio, Documents, Hidden, or Other.
 pub fn classify_file(name: &str, is_hidden: bool) -> FileCategory {
     if is_hidden || is_dotfile_name(name) {
         return FileCategory::Hidden;
@@ -178,6 +224,8 @@ pub fn classify_file(name: &str, is_hidden: bool) -> FileCategory {
         | "cr2" | "nef" => FileCategory::Photos,
         "mp4" | "mkv" | "mov" | "avi" | "webm" | "3gp" | "m4v" => FileCategory::Videos,
         "mp3" | "m4a" | "flac" | "wav" | "ogg" | "opus" | "aac" => FileCategory::Audio,
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" | "csv"
+        | "json" | "xml" | "zip" | "rar" | "7z" | "apk" => FileCategory::Documents,
         _ => FileCategory::Other,
     }
 }
@@ -206,7 +254,7 @@ pub fn guess_mime(name: &str) -> &'static str {
         "ogg" | "opus" => "audio/ogg",
         "zip" => "application/zip",
         "pdf" => "application/pdf",
-        "txt" | "md" | "log" | "json" | "cfg" | "ini" => "text/plain",
+        "txt" | "md" | "log" | "json" | "cfg" | "ini" | "csv" => "text/plain",
         _ => "application/octet-stream",
     }
 }

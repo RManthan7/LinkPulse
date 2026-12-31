@@ -1,17 +1,18 @@
 package com.linkpulse.app.data
 
-enum class ConnectionMode(val label: String, val speedLabel: String) {
-    USB("USB", "142.8 MB/s"),
-    WIFI("Wi-Fi", "86.4 MB/s"),
-    HOTSPOT("Hotspot", "64.2 MB/s"),
-    BLUETOOTH("Bluetooth", "2.4 MB/s"),
-    REMOTE("Remote", "18.6 MB/s"),
+enum class ConnectionMode(val label: String) {
+    USB("USB"),
+    WIFI("Wi-Fi"),
+    HOTSPOT("Hotspot"),
+    BLUETOOTH("Bluetooth"),
+    REMOTE("Remote"),
 }
 
 enum class FileCategory(val label: String) {
     PHOTOS("Photos"),
     VIDEOS("Videos"),
     AUDIO("Audio"),
+    DOCUMENTS("Documents"),
     HIDDEN("Hidden .files"),
 }
 
@@ -20,8 +21,10 @@ data class FileEntry(
     val name: String,
     val displayPath: String,
     val absolutePath: String,
+    val isDir: Boolean = false,
     val sizeBytes: Long,
     val sizeLabel: String,
+    val modifiedMs: Long = 0L,
     val isHidden: Boolean,
     val category: FileCategory,
     val queued: Boolean = false,
@@ -38,11 +41,12 @@ enum class TransferState {
 data class TransferTask(
     val id: String,
     val name: String,
+    val sourcePath: String,
     val totalBytes: Long,
     val transferredBytes: Long,
     val speedMbps: Double,
     val state: TransferState,
-    val progressLabel: String,
+    val error: String? = null,
 ) {
     val progressFraction: Float
         get() = if (totalBytes <= 0L) 0f else (transferredBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
@@ -52,12 +56,14 @@ data class TransferTask(
 }
 
 data class PairedPc(
-    val name: String = "WIN11-PC",
-    val host: String = "127.0.0.1",
-    val httpPort: Int = 47778,
-    val usbPort: Int = 47779,
+    val name: String,
+    val host: String,
+    val httpPort: Int = LinkPulseProtocol.TRANSFER_HTTP_PORT,
+    val usbPort: Int = LinkPulseProtocol.ADB_REVERSE_PORT,
+    val webcamPort: Int = LinkPulseProtocol.WEBCAM_TCP_PORT,
     val sessionToken: String? = null,
-    val paired: Boolean = true,
+    val paired: Boolean = false,
+    val online: Boolean = false,
 )
 
 data class PairingQrPayload(
@@ -67,6 +73,7 @@ data class PairingQrPayload(
     val port: Int,
     val pin: String,
     val usbPort: Int,
+    val webcamPort: Int,
     val token: String,
 )
 
@@ -76,5 +83,6 @@ object LinkPulseProtocol {
     const val DISCOVERY_UDP_PORT = 47777
     const val TRANSFER_HTTP_PORT = 47778
     const val ADB_REVERSE_PORT = 47779
+    const val WEBCAM_TCP_PORT = 47780
     const val CHUNK_SIZE_BYTES = 1024 * 1024 // 1 MB chunked streaming
 }

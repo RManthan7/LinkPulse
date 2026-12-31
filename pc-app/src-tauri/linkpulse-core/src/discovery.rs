@@ -9,7 +9,6 @@ use std::time::Duration;
 use tokio::net::UdpSocket;
 
 /// Lightweight UDP LAN/Hotspot discovery service (port 47777).
-/// Pairs cleanly with Android NSD (`_linkpulse._tcp.local.`) and UDP broadcast.
 #[derive(Clone)]
 pub struct DiscoveryService {
     device_id: String,
@@ -41,10 +40,13 @@ impl DiscoveryService {
                 "hidden_files".into(),
                 "chunked_transfer".into(),
                 "usb_adb".into(),
+                "scrcpy".into(),
+                "webcam_mic".into(),
             ],
             modes: vec!["usb".into(), "wifi".into(), "hotspot".into()],
             battery_pct: None,
             free_bytes: None,
+            total_bytes: None,
             model: None,
         }
     }
@@ -83,9 +85,12 @@ impl DiscoveryService {
                 } else {
                     beacon.http_port
                 },
+                adb_serial: None,
                 mode,
-                battery_pct: beacon.battery_pct.unwrap_or(100),
-                free_bytes: beacon.free_bytes.unwrap_or(0),
+                battery_pct: beacon.battery_pct,
+                free_bytes: beacon.free_bytes,
+                total_bytes: beacon.total_bytes,
+                session_token: None,
                 paired: false,
                 online: true,
                 last_seen_ms: now_ms(),
@@ -93,7 +98,6 @@ impl DiscoveryService {
         );
     }
 
-    /// Starts async UDP beacon broadcasting + listener on port 47777.
     pub fn spawn(&self) -> tokio::task::JoinHandle<()> {
         let this = self.clone();
         tokio::spawn(async move {
@@ -105,7 +109,6 @@ impl DiscoveryService {
             let _ = socket.set_broadcast(true);
             let socket = Arc::new(socket);
 
-            // Receiver task
             let rx_sock = socket.clone();
             let rx_svc = this.clone();
             let _rx_task = tokio::spawn(async move {
@@ -125,7 +128,6 @@ impl DiscoveryService {
                 }
             });
 
-            // Broadcaster loop (every 3 seconds — negligible CPU/battery)
             let tx_addr = format!("255.255.255.255:{DISCOVERY_UDP_PORT}");
             loop {
                 if let Ok(payload) = serde_json::to_vec(&this.local_beacon()) {

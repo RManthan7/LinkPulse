@@ -2,9 +2,15 @@ use super::FeatureModule;
 use crate::protocol::ModuleStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Phase 2 pluggable PC Remote (media controls, wireless trackpad, Lock PC) & Internet relay (:47781).
+/// Phase 4 placeholder (PC Remote media controls, wireless trackpad, Lock PC & Internet relay).
 pub struct PcRemoteModule {
     active: AtomicBool,
+}
+
+impl Default for PcRemoteModule {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PcRemoteModule {
@@ -25,7 +31,7 @@ impl FeatureModule for PcRemoteModule {
     }
 
     fn phase(&self) -> u8 {
-        2
+        4
     }
 
     fn status(&self) -> ModuleStatus {
@@ -33,13 +39,9 @@ impl FeatureModule for PcRemoteModule {
         ModuleStatus {
             id: self.id().into(),
             name: self.name().into(),
-            phase: 2,
+            phase: 4,
             state: if on { "armed".into() } else { "standby".into() },
-            summary: if on {
-                "Remote input & relay hook armed (Phase 2)".into()
-            } else {
-                "Ready for Media/Trackpad/Lock PC and TLS relay".into()
-            },
+            summary: "Reserved for Phase 4 (Media/Trackpad/Lock PC & Internet relay)".into(),
         }
     }
 
