@@ -64,9 +64,14 @@ export const App: React.FC = () => {
           {store.activeView === 'files' && (
             <FileManagerView
               device={store.activeDevice}
+              filesSource={store.filesSource}
+              onSetSource={store.setFilesSource}
               files={store.files}
               currentPath={store.currentPath}
               parentPath={store.parentPath}
+              saveFolder={store.saveFolder}
+              onChangeSaveFolder={store.handleChangeSaveFolder}
+              onPickAndUpload={store.handlePickAndUpload}
               loading={store.filesLoading}
               error={store.filesError}
               showHidden={store.showHidden}
@@ -88,6 +93,7 @@ export const App: React.FC = () => {
               onTogglePauseAll={store.togglePauseAll}
               onTogglePauseItem={store.togglePauseItem}
               onClearCompleted={store.clearCompleted}
+              onCancelAll={store.cancelAll}
             />
           )}
 
@@ -95,6 +101,7 @@ export const App: React.FC = () => {
             <MirrorView
               device={store.activeDevice}
               tools={store.tools}
+              onRefreshTools={store.refreshTools}
               onGoPair={() => store.setActiveView('pairing')}
             />
           )}

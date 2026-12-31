@@ -69,9 +69,24 @@ export interface PairingPayload {
 export interface EnvironmentTools {
   adbAvailable: boolean;
   adbVersion: string | null;
+  adbPath: string | null;
   scrcpyAvailable: boolean;
   scrcpyVersion: string | null;
+  scrcpyPath: string | null;
   receiveDir: string;
+}
+
+export interface CategoryStat {
+  count: number;
+  bytes: number;
+}
+
+export interface StorageStats {
+  photos: CategoryStat;
+  videos: CategoryStat;
+  audio: CategoryStat;
+  documents: CategoryStat;
+  hidden: CategoryStat;
 }
 
 export interface ScrcpyDeviceStatus {

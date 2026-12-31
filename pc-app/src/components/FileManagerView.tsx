@@ -1,13 +1,18 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { classifyByName, formatBytes, isDotfile } from '../lib/format';
+import { classifyByName, cleanPath, formatBytes, isDotfile } from '../lib/format';
 import type { DeviceInfo, FileCategory, FileEntry } from '../types';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface FileManagerViewProps {
   device: DeviceInfo | null;
+  filesSource: 'phone' | 'pc';
+  onSetSource: (src: 'phone' | 'pc') => void;
   files: FileEntry[];
   currentPath: string;
   parentPath: string | null;
+  saveFolder: string;
+  onChangeSaveFolder: () => void;
+  onPickAndUpload: () => void;
   loading: boolean;
   error: string | null;
   showHidden: boolean;
@@ -22,7 +27,7 @@ interface FileManagerViewProps {
 }
 
 const CAT_TABS: Array<{ id: FileCategory; label: string; hiddenOnly?: boolean }> = [
-  { id: 'all', label: 'All' },
+  { id: 'all', label: 'Folder' },
   { id: 'photos', label: 'Photos' },
   { id: 'videos', label: 'Videos' },
   { id: 'audio', label: 'Audio' },
@@ -32,9 +37,14 @@ const CAT_TABS: Array<{ id: FileCategory; label: string; hiddenOnly?: boolean }>
 
 export const FileManagerView: React.FC<FileManagerViewProps> = ({
   device,
+  filesSource,
+  onSetSource,
   files,
   currentPath,
   parentPath,
+  saveFolder,
+  onChangeSaveFolder,
+  onPickAndUpload,
   loading,
   error,
   showHidden,
@@ -58,51 +68,94 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
     const q = search.trim().toLowerCase();
     return files.filter((f) => {
       if (f.isHidden && !showHidden) return false;
-      if (effectiveCategory !== 'all' && !f.isDir && f.category !== effectiveCategory) return false;
+      if (filesSource === 'pc' && effectiveCategory !== 'all' && !f.isDir && f.category !== effectiveCategory) {
+        return false;
+      }
       if (q && !f.name.toLowerCase().includes(q) && !f.path.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [files, showHidden, effectiveCategory, search]);
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      onDropFiles(e.dataTransfer.files);
-    }
-  };
+  }, [files, showHidden, filesSource, effectiveCategory, search]);
 
   return (
-    <section className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
+    <section className="flex flex-col gap-4 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="font-headline text-2xl font-semibold tracking-tight">File Manager</h1>
           <p className="text-sm text-dark-on-surface-variant">
-            {device && device.online
-              ? `Real storage on ${device.name} (${device.host}:${device.port})`
-              : 'Local PC LinkPulse folder — pair & connect a phone to browse phone storage'}
+            {filesSource === 'phone'
+              ? device && device.online
+                ? `Browsing real storage on ${device.name}`
+                : 'Pair & connect a phone to browse Photos, Videos, Audio, Documents & hidden .files'
+              : 'Browsing local PC save folder'}
           </p>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Phone Files / PC Save Folder Switcher */}
+          <div className="inline-flex p-1 rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant">
+            {(['phone', 'pc'] as const).map((src) => (
+              <button
+                key={src}
+                type="button"
+                onClick={() => onSetSource(src)}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                  filesSource === src
+                    ? 'bg-dark-primary text-dark-on-primary'
+                    : 'text-dark-on-surface-variant hover:text-dark-on-surface'
+                }`}
+              >
+                {src === 'phone' ? 'Phone Files' : 'PC Save Folder'}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             onClick={onRefresh}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary text-xs font-medium transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary text-xs font-medium"
           >
             <span className="material-symbols-outlined text-sm">refresh</span>
             <span>Refresh</span>
           </button>
 
-          <label className="inline-flex items-center gap-2.5 text-sm cursor-pointer select-none">
+          <label className="inline-flex items-center gap-2 text-xs sm:text-sm cursor-pointer select-none">
             <span>Show Hidden .files</span>
             <ToggleSwitch
               id="d-hidden-toggle"
               checked={showHidden}
               onChange={onToggleHidden}
               label="Show Hidden .files"
+              compact
             />
           </label>
+        </div>
+      </div>
+
+      {/* Save Location Picker Bar */}
+      <div className="rounded-xl bg-dark-surface-container-lowest border border-dark-outline-variant px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <span className="material-symbols-outlined text-dark-primary text-base shrink-0">folder_special</span>
+          <span className="text-xs text-dark-on-surface-variant shrink-0">Save folder:</span>
+          <span className="font-mono text-xs text-dark-on-surface truncate">
+            {cleanPath(saveFolder) || 'Default (Downloads\\LinkPulse)'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onChangeSaveFolder}
+            className="px-3 py-1 rounded-md bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary text-xs font-medium text-dark-primary transition-colors"
+          >
+            Change Save Folder
+          </button>
+          <button
+            type="button"
+            disabled={!device || !device.online}
+            onClick={onPickAndUpload}
+            className="px-3 py-1 rounded-md bg-dark-primary hover:bg-dark-accent disabled:opacity-40 text-dark-on-primary text-xs font-semibold transition-colors"
+          >
+            Send File to Phone
+          </button>
         </div>
       </div>
 
@@ -141,23 +194,23 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
       </div>
 
       {/* Path Bar */}
-      {(currentPath || parentPath) && (
-        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant">
+      {(currentPath || parentPath) && (filesSource === 'pc' || effectiveCategory === 'all') && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant min-w-0">
           {parentPath && (
             <button
               type="button"
               onClick={() => onNavigate(parentPath)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-dark-surface-container-high hover:border-dark-primary text-xs font-medium text-dark-primary shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-dark-surface-container-high text-xs font-medium text-dark-primary shrink-0"
             >
               <span className="material-symbols-outlined text-sm">arrow_upward</span>
               Up
             </button>
           )}
-          <span className="font-mono text-xs text-dark-on-surface-variant truncate">{currentPath}</span>
+          <span className="font-mono text-xs text-dark-on-surface-variant truncate">{cleanPath(currentPath)}</span>
         </div>
       )}
 
-      {/* Drag & Drop upload zone */}
+      {/* Drag & Drop hint */}
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -166,50 +219,37 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
         onDragLeave={(e) => {
           if (e.currentTarget === e.target) setIsDragging(false);
         }}
-        onDrop={handleDrop}
-        className={`rounded-xl border border-dashed p-4 flex flex-wrap items-center justify-between gap-3 transition-colors ${
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragging(false);
+          if (e.dataTransfer.files?.length) onDropFiles(e.dataTransfer.files);
+        }}
+        className={`rounded-xl border border-dashed px-4 py-3 flex flex-wrap items-center justify-between gap-3 transition-colors ${
           isDragging
             ? 'border-dark-primary bg-dark-primary/10'
-            : 'border-dark-outline-variant bg-dark-surface-container-lowest hover:border-dark-primary/60'
+            : 'border-dark-outline-variant bg-dark-surface-container-lowest'
         }`}
       >
-        <div className="flex items-center gap-3">
-          <span className="material-symbols-outlined text-dark-primary text-2xl">cloud_upload</span>
-          <div>
-            <p className="text-sm font-medium">
-              {isDragging
-                ? 'Drop files to queue upload'
-                : device
-                  ? `Drag & drop files to send to ${device.name}`
-                  : 'Pair a phone to drag & drop uploads'}
-            </p>
-            <p className="text-xs text-dark-on-surface-variant">
-              Preserves dotfiles using 1 MB resumable HTTP/TCP chunks
-            </p>
-          </div>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="material-symbols-outlined text-dark-primary text-xl shrink-0">cloud_upload</span>
+          <span className="text-xs text-dark-on-surface-variant truncate">
+            {device
+              ? `Use "Send File to Phone" above for direct chunked upload to ${device.name}, or drag files here.`
+              : 'Pair a phone to send or pull files directly.'}
+          </span>
         </div>
-        <div>
-          <input
-            ref={inputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                onDropFiles(e.target.files);
-                e.target.value = '';
-              }
-            }}
-          />
-          <button
-            type="button"
-            disabled={!device}
-            onClick={() => inputRef.current?.click()}
-            className="px-3.5 py-1.5 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary disabled:opacity-40 text-xs font-medium text-dark-primary transition-colors"
-          >
-            Choose Files
-          </button>
-        </div>
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) {
+              onDropFiles(e.target.files);
+              e.target.value = '';
+            }
+          }}
+        />
       </div>
 
       {error && (
@@ -218,8 +258,7 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
         </div>
       )}
 
-      {/* File list / Empty state */}
-      <article className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-2">
+      <article className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-2 min-w-0">
         {loading ? (
           <div className="py-10 text-center text-sm text-dark-on-surface-variant">
             Loading storage listing...
@@ -229,12 +268,12 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
             <span className="material-symbols-outlined text-3xl text-dark-on-surface-variant/50">
               folder_off
             </span>
-            <p className="text-sm text-dark-on-surface-variant">
-              {!device
-                ? 'No phone connected — pair a device to browse its Photos, Videos, Audio, Documents, and hidden .files.'
-                : 'This folder is empty or no files match the current filter.'}
+            <p className="text-sm text-dark-on-surface-variant max-w-md">
+              {filesSource === 'phone' && (!device || !device.online)
+                ? 'No online phone connected — pair a device or switch to PC Save Folder.'
+                : 'This view is empty or no files match the current filter.'}
             </p>
-            {!device && (
+            {filesSource === 'phone' && !device && (
               <button
                 type="button"
                 onClick={onGoPair}
@@ -261,7 +300,7 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
             return (
               <div
                 key={file.path}
-                className="p-3 rounded-lg bg-dark-surface-container border border-dark-outline-variant flex flex-wrap justify-between items-center gap-3"
+                className="p-3 rounded-lg bg-dark-surface-container border border-dark-outline-variant flex flex-wrap justify-between items-center gap-3 min-w-0"
               >
                 <div
                   className={`flex items-center gap-3 min-w-0 flex-1 ${file.isDir ? 'cursor-pointer' : ''}`}
@@ -277,7 +316,7 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
                       {file.name}
                     </p>
                     <p className="font-mono text-xs text-dark-on-surface-variant truncate">
-                      {file.path} {file.isDir ? '• Folder' : `• ${formatBytes(file.sizeBytes)}`}
+                      {cleanPath(file.path)} {file.isDir ? '• Folder' : `• ${formatBytes(file.sizeBytes)}`}
                     </p>
                   </div>
                 </div>
@@ -286,20 +325,20 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onNavigate(file.path)}
-                    className="px-3 py-1 rounded bg-dark-surface-container-high hover:bg-dark-primary hover:text-dark-on-primary text-dark-primary text-xs font-medium transition-colors"
+                    className="px-3 py-1 rounded bg-dark-surface-container-high hover:bg-dark-primary hover:text-dark-on-primary text-dark-primary text-xs font-medium shrink-0"
                   >
                     Open
                   </button>
-                ) : (
+                ) : filesSource === 'phone' ? (
                   <button
                     type="button"
                     disabled={!device || !device.online}
                     onClick={() => onCopyToPc(file)}
-                    className="px-3 py-1 rounded bg-dark-surface-container-high hover:bg-dark-primary hover:text-dark-on-primary disabled:opacity-40 text-dark-primary text-xs font-medium transition-colors"
+                    className="px-3 py-1 rounded bg-dark-surface-container-high hover:bg-dark-primary hover:text-dark-on-primary disabled:opacity-40 text-dark-primary text-xs font-medium shrink-0"
                   >
                     Copy to PC
                   </button>
-                )}
+                ) : null}
               </div>
             );
           })

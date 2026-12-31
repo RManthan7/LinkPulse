@@ -2,6 +2,7 @@ package com.linkpulse.app.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -31,11 +32,8 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Phonelink
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.QrCodeScanner
-import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -46,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -60,8 +59,7 @@ import com.linkpulse.app.ui.components.LinkPulseSwitch
 fun HubScreen(
     state: LinkPulseUiState,
     onSelectMode: (ConnectionMode) -> Unit,
-    onToggleCategory: (FileCategory) -> Unit,
-    onSendSelected: () -> Unit,
+    onOpenCategory: (FileCategory) -> Unit,
     onToggleWebcam: (Boolean) -> Unit,
     onSetWebcamConfig: (lens: String, resolution: String) -> Unit,
     onToggleMirror: (Boolean) -> Unit,
@@ -85,14 +83,13 @@ fun HubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Unpaired PC Banner
         if (state.pairedPc == null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(LinkPulseColors.SurfaceContainerLow)
-                    .border(1.dp, LinkPulseColors.Primary.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                    .border(1.dp, LinkPulseColors.Primary.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
                     .clickable(onClick = onGoScanQr)
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -151,7 +148,7 @@ fun HubScreen(
             }
         }
 
-        // Quick Send Card
+        // Quick Send Card — taps open that category in Files for browsing / multi-select!
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -174,7 +171,7 @@ fun HubScreen(
                         color = LinkPulseColors.OnSurface
                     )
                     Text(
-                        "Select real storage categories to send",
+                        "Tap a category to browse & select files",
                         fontSize = 12.sp,
                         color = LinkPulseColors.OnSurfaceVariant
                     )
@@ -201,21 +198,13 @@ fun HubScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         pair.forEach { (cat, icon) ->
-                            val picked = cat in state.selectedCategories
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (picked) LinkPulseColors.SurfaceContainerHigh
-                                        else LinkPulseColors.SurfaceContainer
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (picked) LinkPulseColors.Primary else LinkPulseColors.OutlineVariant,
-                                        RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable { onToggleCategory(cat) }
+                                    .background(LinkPulseColors.SurfaceContainer)
+                                    .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(12.dp))
+                                    .clickable { onOpenCategory(cat) }
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -230,45 +219,19 @@ fun HubScreen(
                                     text = cat.label,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = LinkPulseColors.OnSurface
+                                    color = LinkPulseColors.OnSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
+                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
-
-            Button(
-                onClick = if (state.pairedPc == null) onGoScanQr else onSendSelected,
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = LinkPulseColors.Primary,
-                    contentColor = LinkPulseColors.OnPrimary
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.UploadFile,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = when {
-                        state.pairedPc == null -> "Pair Windows PC"
-                        state.selectedCategories.isEmpty() -> "Select categories above"
-                        else -> "Send ${state.selectedCategories.size} Selected to PC"
-                    },
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
         }
 
-        // Active Transfer Card (only when a real transfer exists)
+        // Active Transfer Card
         if (activeTransfer != null) {
             Column(
                 modifier = Modifier
@@ -287,7 +250,10 @@ fun HubScreen(
                         text = activeTransfer.name,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = LinkPulseColors.OnSurface
+                        color = LinkPulseColors.OnSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
                     )
                     Text(
                         text = "${activeTransfer.percent}%",
@@ -320,7 +286,7 @@ fun HubScreen(
             }
         }
 
-        // Phase 3 Webcam & Mic + Phase 2 App Mirror Toggles Card
+        // Phase 3 Webcam & Mic (Foreground Service, survives screen OFF)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -335,7 +301,7 @@ fun HubScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Icon(
                         imageVector = Icons.Outlined.Videocam,
                         contentDescription = null,
@@ -353,7 +319,9 @@ fun HubScreen(
                             state.webcamStatus,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = LinkPulseColors.OnSurfaceVariant
+                            color = LinkPulseColors.OnSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -361,15 +329,19 @@ fun HubScreen(
                     checked = state.webcamMicEnabled,
                     onCheckedChange = { enable ->
                         if (enable) {
-                            val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                                PackageManager.PERMISSION_GRANTED
-                            val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                                PackageManager.PERMISSION_GRANTED
-                            if (hasCam && hasMic) {
-                                onToggleWebcam(true)
-                            } else {
-                                camMicLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+                            val needed = mutableListOf<String>()
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                                needed.add(Manifest.permission.CAMERA)
                             }
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                needed.add(Manifest.permission.RECORD_AUDIO)
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                needed.add(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            if (needed.isEmpty()) onToggleWebcam(true) else camMicLauncher.launch(needed.toTypedArray())
                         } else {
                             onToggleWebcam(false)
                         }
@@ -377,7 +349,6 @@ fun HubScreen(
                 )
             }
 
-            // Lens & Resolution selectors
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallChip("Rear", state.webcamLens == "rear") { onSetWebcamConfig("rear", state.webcamResolution) }
                 SmallChip("Front", state.webcamLens == "front") { onSetWebcamConfig("front", state.webcamResolution) }
@@ -392,7 +363,7 @@ fun HubScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Icon(
                         imageVector = Icons.Outlined.Phonelink,
                         contentDescription = null,
@@ -453,7 +424,7 @@ private fun SmallChip(label: String, selected: Boolean, onClick: () -> Unit) {
                 RoundedCornerShape(8.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
         Text(
             text = label,

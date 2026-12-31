@@ -2,13 +2,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   browseHostFiles,
   browsePhoneFiles,
+  cancelAllHostTransfers,
+  chooseSaveFolder,
   clearHostCompletedTransfers,
   connectUsbDevice,
   fetchEnvironmentTools,
   fetchHostTransfers,
   fetchPairedDevices,
   fetchPairingPayload,
+  fetchPhoneStats,
+  getSaveFolder,
   isTauriRuntime,
+  pickAndUploadFiles,
   queuePhoneDownload,
   regeneratePinOnHost,
   removePairedDevice,
@@ -17,7 +22,7 @@ import {
   setHostTransferPaused,
   toggleHostModule,
 } from '../lib/api';
-import { classifyByName, formatSpeed, generatePin, isDotfile } from '../lib/format';
+import { cleanPath, formatSpeed, generatePin, isDotfile } from '../lib/format';
 import type {
   ConnectionMode,
   DeviceInfo,
@@ -26,6 +31,7 @@ import type {
   FileEntry,
   NavView,
   PairingPayload,
+  StorageStats,
   TransferItem,
 } from '../types';
 
@@ -40,6 +46,14 @@ const EMPTY_PAIRING: PairingPayload = {
   token: '',
 };
 
+const EMPTY_STATS: StorageStats = {
+  photos: { count: 0, bytes: 0 },
+  videos: { count: 0, bytes: 0 },
+  audio: { count: 0, bytes: 0 },
+  documents: { count: 0, bytes: 0 },
+  hidden: { count: 0, bytes: 0 },
+};
+
 export function useLinkPulseStore() {
   const [activeView, setActiveView] = useState<NavView>('devices');
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
@@ -47,12 +61,15 @@ export function useLinkPulseStore() {
   const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
   const [mode, setMode] = useState<ConnectionMode>('usb');
   const [showHidden, setShowHidden] = useState<boolean>(true);
+  const [filesSource, setFilesSource] = useState<'phone' | 'pc'>('phone');
   const [activeCategory, setActiveCategory] = useState<FileCategory>('all');
   const [currentPath, setCurrentPath] = useState<string>('');
   const [parentPath, setParentPath] = useState<string | null>(null);
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [filesLoading, setFilesLoading] = useState<boolean>(false);
   const [filesError, setFilesError] = useState<string | null>(null);
+  const [phoneStats, setPhoneStats] = useState<StorageStats>(EMPTY_STATS);
+  const [saveFolder, setSaveFolder] = useState<string>('');
   const [queue, setQueue] = useState<TransferItem[]>([]);
   const [allPaused, setAllPaused] = useState<boolean>(false);
   const [pairing, setPairing] = useState<PairingPayload>(() =>
@@ -66,14 +83,21 @@ export function useLinkPulseStore() {
     [devices, activeDeviceId],
   );
 
-  // Sync active mode with selected device's real transport when switching phones
   useEffect(() => {
     if (activeDevice) {
       setMode(activeDevice.mode);
     }
   }, [activeDevice?.id]);
 
-  // Initial load: real paired devices, pairing payload, and adb/scrcpy environment check
+  const refreshTools = useCallback(async () => {
+    const t = await fetchEnvironmentTools().catch(() => null);
+    if (t) {
+      setTools(t);
+      setSaveFolder(cleanPath(t.receiveDir));
+    }
+    return t;
+  }, []);
+
   const refreshDevices = useCallback(async () => {
     if (!isTauriRuntime()) return;
     try {
@@ -82,28 +106,27 @@ export function useLinkPulseStore() {
         scanAvailableDevices(),
       ]);
       setDevices(paired);
-      setDiscoveredDevices(
-        available.filter((cand) => !paired.some((p) => p.id === cand.id)),
-      );
+      setDiscoveredDevices(available.filter((cand) => !paired.some((p) => p.id === cand.id)));
       setActiveDeviceId((prev) => {
         if (prev && paired.some((p) => p.id === prev)) return prev;
         return paired[0]?.id ?? null;
       });
     } catch {
-      // Keep current list on transient IPC error
+      // Transient IPC error
     }
   }, []);
 
   useEffect(() => {
     refreshDevices();
+    refreshTools();
+    getSaveFolder()
+      .then((d) => {
+        if (d) setSaveFolder(cleanPath(d));
+      })
+      .catch(() => {});
     fetchPairingPayload()
       .then((p) => {
         if (p) setPairing(p);
-      })
-      .catch(() => {});
-    fetchEnvironmentTools()
-      .then((t) => {
-        if (t) setTools(t);
       })
       .catch(() => {});
 
@@ -115,36 +138,64 @@ export function useLinkPulseStore() {
         .catch(() => {});
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [refreshDevices]);
+  }, [refreshDevices, refreshTools]);
 
-  // Load real files from selected phone (or show local Downloads/LinkPulse when viewing PC inbox)
+  // Fetch REAL category counts/sizes from paired phone (fixes 0 • 0 B on Devices cards!)
+  const refreshStats = useCallback(async () => {
+    if (!activeDevice || !activeDevice.online || !isTauriRuntime()) {
+      setPhoneStats(EMPTY_STATS);
+      return;
+    }
+    try {
+      const stats = await fetchPhoneStats(activeDevice.id, showHidden);
+      if (stats) setPhoneStats(stats);
+    } catch {
+      // Ignore if older phone build doesn't answer yet
+    }
+  }, [activeDevice?.id, activeDevice?.online, showHidden]);
+
+  useEffect(() => {
+    refreshStats();
+  }, [refreshStats]);
+
+  // Load REAL files directly from phone or PC save folder without needing to send first
   const refreshFiles = useCallback(
-    async (pathOverride?: string) => {
+    async (pathOverride?: string, sourceOverride?: 'phone' | 'pc', catOverride?: FileCategory) => {
       if (!isTauriRuntime()) {
         setFiles([]);
         setFilesError(null);
         return;
       }
-      const targetPath = pathOverride !== undefined ? pathOverride : currentPath;
+      const src = sourceOverride ?? filesSource;
+      const cat = catOverride ?? activeCategory;
+      // When browsing a specific category on Phone, pass empty path so Android scans across storage
+      const usePath =
+        pathOverride !== undefined
+          ? pathOverride
+          : src === 'phone' && cat !== 'all'
+            ? ''
+            : currentPath;
+
       setFilesLoading(true);
       setFilesError(null);
       try {
-        if (activeDevice && activeDevice.online) {
-          const res = await browsePhoneFiles(
-            activeDevice.id,
-            targetPath,
-            showHidden,
-            activeCategory,
-          );
-          setFiles(res.entries);
-          setCurrentPath(res.path);
-          setParentPath(res.parent);
+        if (src === 'phone') {
+          if (!activeDevice || !activeDevice.online) {
+            setFiles([]);
+            setCurrentPath('');
+            setParentPath(null);
+            return;
+          }
+          const res = await browsePhoneFiles(activeDevice.id, usePath, showHidden, cat);
+          setFiles(res.entries.map((e) => ({ ...e, path: cleanPath(e.path) })));
+          setCurrentPath(cleanPath(res.path));
+          setParentPath(res.parent ? cleanPath(res.parent) : null);
         } else {
-          const res = await browseHostFiles(targetPath, showHidden, activeCategory);
+          const res = await browseHostFiles(usePath, showHidden, cat);
           if (res) {
-            setFiles(res.entries);
-            setCurrentPath(res.path);
-            setParentPath(res.parent);
+            setFiles(res.entries.map((e) => ({ ...e, path: cleanPath(e.path) })));
+            setCurrentPath(cleanPath(res.path));
+            setParentPath(res.parent ? cleanPath(res.parent) : null);
           } else {
             setFiles([]);
           }
@@ -156,16 +207,57 @@ export function useLinkPulseStore() {
         setFilesLoading(false);
       }
     },
-    [activeDevice, currentPath, showHidden, activeCategory],
+    [activeDevice, filesSource, currentPath, showHidden, activeCategory],
   );
 
   useEffect(() => {
-    if (activeView === 'files' || activeView === 'devices') {
+    if (activeView === 'files') {
       refreshFiles();
     }
-  }, [activeView, activeDevice?.id, activeDevice?.online, showHidden, activeCategory]);
+  }, [activeView, filesSource, activeDevice?.id, activeDevice?.online, showHidden, activeCategory]);
 
-  // Real calculated aggregate MB/s speed across running transfers (0.0 MB/s when idle)
+  const handleChangeSaveFolder = useCallback(async () => {
+    if (!isTauriRuntime()) {
+      setStatusNotice('Folder picker requires the LinkPulse Windows desktop app');
+      return;
+    }
+    try {
+      const picked = await chooseSaveFolder();
+      if (picked) {
+        const clean = cleanPath(picked);
+        setSaveFolder(clean);
+        setStatusNotice(`Save folder updated: ${clean}`);
+        if (filesSource === 'pc') {
+          refreshFiles(clean, 'pc');
+        }
+      }
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [filesSource, refreshFiles]);
+
+  const handlePickAndUpload = useCallback(async () => {
+    if (!activeDevice) {
+      setStatusNotice('Pair a phone first before sending files');
+      return;
+    }
+    if (!isTauriRuntime()) {
+      setStatusNotice('Native file upload requires the LinkPulse Windows desktop app');
+      return;
+    }
+    try {
+      const count = await pickAndUploadFiles(activeDevice.id);
+      if (count > 0) {
+        const tx = await fetchHostTransfers();
+        setQueue(tx);
+        setStatusNotice(`Started uploading ${count} file(s) to ${activeDevice.name}`);
+        setActiveView('queue');
+      }
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [activeDevice]);
+
   const liveSpeedMbps = useMemo(() => {
     if (allPaused) return 0;
     return queue
@@ -205,9 +297,7 @@ export function useLinkPulseStore() {
           return next;
         });
         setStatusNotice('Device unpaired and removed');
-        if (isTauriRuntime()) {
-          await refreshDevices();
-        }
+        if (isTauriRuntime()) await refreshDevices();
       } catch (err) {
         setStatusNotice(err instanceof Error ? err.message : String(err));
       }
@@ -229,12 +319,12 @@ export function useLinkPulseStore() {
         await queuePhoneDownload(activeDevice.id, file.path, file.name, file.sizeBytes);
         const tx = await fetchHostTransfers();
         setQueue(tx);
-        setStatusNotice(`Queued ${file.name} from ${activeDevice.name}`);
+        setStatusNotice(`Downloading ${file.name} → ${saveFolder || 'Downloads\\LinkPulse'}`);
       } catch (err) {
         setStatusNotice(err instanceof Error ? err.message : String(err));
       }
     },
-    [activeDevice],
+    [activeDevice, saveFolder],
   );
 
   const dropFiles = useCallback(
@@ -245,20 +335,18 @@ export function useLinkPulseStore() {
       }
       const list = Array.from(fileList);
       if (list.length === 0) return;
-
-      // In Tauri/browser drop events without absolute native path, record queued upload status cleanly
       const queued: TransferItem[] = list.map((f, idx) => ({
         id: `up-${Date.now()}-${idx}`,
         name: f.name,
         sourcePath: f.name,
-        targetPath: `${activeDevice.name}/${isDotfile(f.name) ? 'Android/media' : 'LinkPulse'}`,
+        targetPath: `${activeDevice.name}/${isDotfile(f.name) ? 'Android/media' : 'Downloads/LinkPulse'}`,
         direction: 'upload',
         totalBytes: Math.max(f.size, 0),
         transferredBytes: 0,
         speedMbps: 0,
         state: 'queued',
         deviceId: activeDevice.id,
-        error: isTauriRuntime() ? null : 'Open the LinkPulse Windows app for direct TCP upload',
+        error: 'Use "Send File to Phone" button for direct TCP upload from disk',
       }));
       setQueue((prev) => [...queued, ...prev]);
       setActiveView('queue');
@@ -269,15 +357,11 @@ export function useLinkPulseStore() {
   const togglePauseAll = useCallback(async () => {
     const next = !allPaused;
     setAllPaused(next);
-    if (isTauriRuntime()) {
-      await setAllHostTransfersPaused(next).catch(() => {});
-    }
+    if (isTauriRuntime()) await setAllHostTransfersPaused(next).catch(() => {});
     setQueue((prev) =>
       prev.map((item) => {
         if (item.state === 'completed' || item.state === 'canceled') return item;
-        return next
-          ? { ...item, state: 'paused', speedMbps: 0 }
-          : { ...item, state: 'running' };
+        return next ? { ...item, state: 'paused', speedMbps: 0 } : { ...item, state: 'running' };
       }),
     );
   }, [allPaused]);
@@ -288,32 +372,28 @@ export function useLinkPulseStore() {
       prev.map((item) => {
         if (item.id !== id) return item;
         nextPaused = item.state !== 'paused';
-        return {
-          ...item,
-          state: nextPaused ? 'paused' : 'running',
-          speedMbps: nextPaused ? 0 : item.speedMbps,
-        };
+        return { ...item, state: nextPaused ? 'paused' : 'running', speedMbps: nextPaused ? 0 : item.speedMbps };
       }),
     );
-    if (isTauriRuntime()) {
-      await setHostTransferPaused(id, nextPaused).catch(() => {});
-    }
+    if (isTauriRuntime()) await setHostTransferPaused(id, nextPaused).catch(() => {});
   }, []);
 
   const clearCompleted = useCallback(async () => {
-    if (isTauriRuntime()) {
-      await clearHostCompletedTransfers().catch(() => {});
-    }
+    if (isTauriRuntime()) await clearHostCompletedTransfers().catch(() => {});
     setQueue((prev) => prev.filter((item) => item.state !== 'completed' && item.state !== 'canceled'));
+  }, []);
+
+  const cancelAll = useCallback(async () => {
+    if (isTauriRuntime()) await cancelAllHostTransfers().catch(() => {});
+    setQueue([]);
+    setAllPaused(false);
+    setStatusNotice('Transfer queue cleared');
   }, []);
 
   const regeneratePin = useCallback(async () => {
     const fresh = await regeneratePinOnHost().catch(() => null);
-    if (fresh) {
-      setPairing(fresh);
-    } else {
-      setPairing((prev) => ({ ...prev, pin: generatePin() }));
-    }
+    if (fresh) setPairing(fresh);
+    else setPairing((prev) => ({ ...prev, pin: generatePin() }));
   }, []);
 
   const toggleModule = useCallback((id: string, enabled: boolean) => {
@@ -322,29 +402,11 @@ export function useLinkPulseStore() {
 
   const jumpTo = useCallback((view: NavView, category?: FileCategory) => {
     setActiveView(view);
-    if (category) setActiveCategory(category);
-  }, []);
-
-  // Compute real category counts from loaded file listing
-  const realCounts = useMemo(() => {
-    const counts = {
-      photos: { count: 0, bytes: 0 },
-      videos: { count: 0, bytes: 0 },
-      audio: { count: 0, bytes: 0 },
-      documents: { count: 0, bytes: 0 },
-      hidden: { count: 0, bytes: 0 },
-    };
-    for (const f of files) {
-      if (f.isDir) continue;
-      const cat = f.isHidden ? 'hidden' : classifyByName(f.name);
-      if (cat in counts) {
-        const key = cat as keyof typeof counts;
-        counts[key].count += 1;
-        counts[key].bytes += f.sizeBytes;
-      }
+    if (category) {
+      setFilesSource('phone');
+      setActiveCategory(category);
     }
-    return counts;
-  }, [files]);
+  }, []);
 
   return {
     activeView,
@@ -359,6 +421,8 @@ export function useLinkPulseStore() {
     liveSpeedLabel,
     showHidden,
     setShowHidden,
+    filesSource,
+    setFilesSource,
     activeCategory,
     setActiveCategory,
     currentPath,
@@ -367,12 +431,16 @@ export function useLinkPulseStore() {
     filesLoading,
     filesError,
     refreshFiles,
-    realCounts,
+    realCounts: phoneStats,
+    saveFolder,
+    handleChangeSaveFolder,
+    handlePickAndUpload,
     queue,
     activeQueueCount,
     allPaused,
     pairing,
     tools,
+    refreshTools,
     statusNotice,
     setStatusNotice,
     refreshDevices,
@@ -383,6 +451,7 @@ export function useLinkPulseStore() {
     togglePauseAll,
     togglePauseItem,
     clearCompleted,
+    cancelAll,
     regeneratePin,
     toggleModule,
     jumpTo,

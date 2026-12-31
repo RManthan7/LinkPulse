@@ -8,6 +8,7 @@ interface TransferQueueViewProps {
   onTogglePauseAll: () => void;
   onTogglePauseItem: (id: string) => void;
   onClearCompleted: () => void;
+  onCancelAll: () => void;
 }
 
 export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
@@ -16,8 +17,9 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
   onTogglePauseAll,
   onTogglePauseItem,
   onClearCompleted,
+  onCancelAll,
 }) => {
-  const hasCompleted = items.some((i) => i.state === 'completed' || i.state === 'canceled');
+  const hasCompleted = items.some((i) => i.state === 'completed' || i.state === 'canceled' || i.state === 'failed');
 
   return (
     <section className="flex flex-col gap-5">
@@ -29,7 +31,7 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {hasCompleted && (
             <button
               type="button"
@@ -37,6 +39,15 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
               className="px-3.5 py-2 rounded-lg bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary/60 text-xs font-medium text-dark-on-surface-variant hover:text-dark-on-surface transition-colors"
             >
               Clear Completed
+            </button>
+          )}
+          {items.length > 0 && (
+            <button
+              type="button"
+              onClick={onCancelAll}
+              className="px-3.5 py-2 rounded-lg bg-status-warning/15 border border-status-warning/40 hover:bg-status-warning/25 text-xs font-medium text-status-warning transition-colors"
+            >
+              Cancel All / Clear
             </button>
           )}
           <button

@@ -11,10 +11,11 @@ import type { DeviceInfo, EnvironmentTools } from '../types';
 interface MirrorViewProps {
   device: DeviceInfo | null;
   tools: EnvironmentTools | null;
+  onRefreshTools: () => void;
   onGoPair: () => void;
 }
 
-export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onGoPair }) => {
+export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefreshTools, onGoPair }) => {
   const [running, setRunning] = useState(false);
   const [preset, setPreset] = useState<'eco' | 'balanced' | 'sharp'>('eco');
   const [statusMsg, setStatusMsg] = useState('Idle — select a paired phone and start mirroring');
@@ -93,37 +94,56 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onGoPair 
             Real Scrcpy screen mirroring &amp; ADB controls tuned for Intel i3-2130 / 8 GB RAM
           </p>
         </div>
-        <button
-          type="button"
-          disabled={!device}
-          onClick={handleToggle}
-          className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-40 ${
-            running
-              ? 'bg-status-warning/20 text-status-warning border border-status-warning/40 hover:bg-status-warning/30'
-              : 'bg-dark-primary text-dark-on-primary hover:bg-dark-accent'
-          }`}
-        >
-          {running ? 'Stop Mirror' : 'Launch Scrcpy'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onRefreshTools}
+            className="px-3 py-2 rounded-lg bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary text-xs font-medium text-dark-on-surface transition-colors"
+          >
+            Check / Auto-Setup Paths
+          </button>
+          <button
+            type="button"
+            disabled={!device}
+            onClick={handleToggle}
+            className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-40 ${
+              running
+                ? 'bg-status-warning/20 text-status-warning border border-status-warning/40 hover:bg-status-warning/30'
+                : 'bg-dark-primary text-dark-on-primary hover:bg-dark-accent'
+            }`}
+          >
+            {running ? 'Stop Mirror' : 'Launch Scrcpy'}
+          </button>
+        </div>
       </div>
 
-      {/* Missing tool detection banner */}
-      {tools && (!tools.scrcpyAvailable || !tools.adbAvailable) && (
-        <div className="rounded-xl bg-status-warning/10 border border-status-warning/40 p-4 text-xs text-status-warning space-y-1">
-          <p className="font-semibold flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-base">warning</span>
-            <span>Missing Windows CLI tools</span>
-          </p>
-          {!tools.adbAvailable && (
-            <p className="font-mono">
-              • adb not found on PATH — install via <span className="underline">winget install Google.PlatformTools</span>
+      {/* Tool status / auto-setup banner */}
+      {tools && (!tools.scrcpyAvailable || !tools.adbAvailable) ? (
+        <div className="rounded-xl bg-status-warning/10 border border-status-warning/40 p-4 text-xs text-status-warning flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0 flex-1">
+            <p className="font-semibold flex items-center gap-1.5">
+              <span className="material-symbols-outlined text-base">warning</span>
+              <span>Missing Windows CLI tools (checked PATH, WinGet, Android SDK &amp; Scoop)</span>
             </p>
-          )}
-          {!tools.scrcpyAvailable && (
-            <p className="font-mono">
-              • scrcpy not found on PATH — install via <span className="underline">winget install Genymobile.scrcpy</span>
-            </p>
-          )}
+            {!tools.adbAvailable && (
+              <p className="font-mono">• adb not found — run: winget install Google.PlatformTools</p>
+            )}
+            {!tools.scrcpyAvailable && (
+              <p className="font-mono">• scrcpy not found — run: winget install Genymobile.scrcpy</p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onRefreshTools}
+            className="px-3 py-1.5 rounded-lg bg-status-warning/20 border border-status-warning/50 hover:bg-status-warning/30 text-xs font-semibold shrink-0"
+          >
+            Re-scan Paths
+          </button>
+        </div>
+      ) : tools && (
+        <div className="rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant px-3.5 py-2 text-[11px] font-mono text-dark-on-surface-variant flex flex-wrap gap-x-4 gap-y-1">
+          <span className="text-status-connected">✓ adb: {tools.adbPath}</span>
+          <span className="text-status-connected">✓ scrcpy: {tools.scrcpyPath}</span>
         </div>
       )}
 

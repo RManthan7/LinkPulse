@@ -1,4 +1,4 @@
-use crate::fs_browser::{default_receive_dir, list_directory, sanitize_filename};
+use crate::fs_browser::{clean_display_path, default_receive_dir, list_directory, sanitize_filename};
 use crate::modules::ModuleRegistry;
 use crate::pairing::PairingManager;
 use crate::protocol::{
@@ -9,7 +9,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::fs::{self, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, SeekFrom};
 use tokio::net::{TcpListener, TcpStream};
@@ -17,7 +17,7 @@ use tokio::net::{TcpListener, TcpStream};
 #[derive(Clone)]
 pub struct TransferQueue {
     items: Arc<Mutex<HashMap<String, TransferItem>>>,
-    receive_dir: PathBuf,
+    receive_dir: Arc<Mutex<PathBuf>>,
 }
 
 impl TransferQueue {
@@ -26,18 +26,25 @@ impl TransferQueue {
         let _ = std::fs::create_dir_all(&dir);
         Self {
             items: Arc::new(Mutex::new(HashMap::new())),
-            receive_dir: dir,
+            receive_dir: Arc::new(Mutex::new(dir)),
         }
     }
 
-    pub fn receive_dir(&self) -> &Path {
-        &self.receive_dir
+    pub fn receive_dir(&self) -> PathBuf {
+        self.receive_dir.lock().unwrap().clone()
+    }
+
+    pub fn set_receive_dir(&self, new_dir: PathBuf) -> std::io::Result<String> {
+        std::fs::create_dir_all(&new_dir)?;
+        let clean = clean_display_path(&new_dir.to_string_lossy());
+        *self.receive_dir.lock().unwrap() = PathBuf::from(&clean);
+        Ok(clean)
     }
 
     pub fn list(&self) -> Vec<TransferItem> {
         let map = self.items.lock().unwrap();
         let mut v: Vec<_> = map.values().cloned().collect();
-        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v.sort_by(|a, b| b.id.cmp(&a.id));
         v
     }
 
@@ -74,8 +81,18 @@ impl TransferQueue {
         let mut map = self.items.lock().unwrap();
         map.retain(|_, i| i.state != TransferState::Completed && i.state != TransferState::Canceled);
         let mut v: Vec<_> = map.values().cloned().collect();
-        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v.sort_by(|a, b| b.id.cmp(&a.id));
         v
+    }
+
+    pub fn cancel_and_clear_all(&self) -> Vec<TransferItem> {
+        let mut map = self.items.lock().unwrap();
+        for item in map.values_mut() {
+            item.state = TransferState::Canceled;
+            item.speed_mbps = 0.0;
+        }
+        map.clear();
+        Vec::new()
     }
 
     pub fn is_paused_or_canceled(&self, id: &str) -> bool {
@@ -108,6 +125,15 @@ impl TransferQueue {
             }
         }
     }
+
+    pub fn mark_failed(&self, id: &str, err: String) {
+        let mut map = self.items.lock().unwrap();
+        if let Some(item) = map.get_mut(id) {
+            item.state = TransferState::Failed;
+            item.speed_mbps = 0.0;
+            item.error = Some(err);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -118,7 +144,7 @@ pub struct HttpServerState {
     pub modules: ModuleRegistry,
 }
 
-/// Spawns the lightweight raw-Tokio HTTP/1.1 transfer server (low RAM, zero framework bloat).
+/// Spawns the lightweight raw-Tokio HTTP/1.1 transfer server (low RAM, TCP_NODELAY, generous timeouts).
 pub async fn start_http_server(bind_port: u16, state: HttpServerState) -> std::io::Result<u16> {
     let listener = TcpListener::bind(("0.0.0.0", bind_port)).await?;
     let actual_port = listener.local_addr()?.port();
@@ -126,6 +152,7 @@ pub async fn start_http_server(bind_port: u16, state: HttpServerState) -> std::i
         loop {
             match listener.accept().await {
                 Ok((stream, addr)) => {
+                    let _ = stream.set_nodelay(true);
                     let st = state.clone();
                     let remote_ip = addr.ip().to_string();
                     tokio::spawn(async move {
@@ -133,7 +160,7 @@ pub async fn start_http_server(bind_port: u16, state: HttpServerState) -> std::i
                     });
                 }
                 Err(_) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             }
         }
@@ -145,7 +172,9 @@ async fn read_http_head(stream: &mut TcpStream) -> std::io::Result<(String, Hash
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 2048];
     let header_end = loop {
-        let n = stream.read(&mut tmp).await?;
+        let n = tokio::time::timeout(Duration::from_secs(30), stream.read(&mut tmp))
+            .await
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "Header read timeout"))??;
         if n == 0 {
             return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "EOF"));
         }
@@ -206,7 +235,71 @@ async fn write_json(stream: &mut TcpStream, status: &str, body: &serde_json::Val
     );
     stream.write_all(resp.as_bytes()).await?;
     stream.write_all(&bytes).await?;
-    stream.flush().await
+    stream.flush().await?;
+    let _ = stream.shutdown().await;
+    Ok(())
+}
+
+async fn read_chunked_body_to_file(
+    stream: &mut TcpStream,
+    file: &mut fs::File,
+    initial: &[u8],
+    on_bytes: impl Fn(u64),
+) -> std::io::Result<u64> {
+    let mut pending = initial.to_vec();
+    let mut total_written: u64 = 0;
+    let mut tmp = vec![0u8; 64 * 1024];
+
+    loop {
+        // Ensure we have CRLF for chunk size line
+        while !pending.windows(2).any(|w| w == b"\r\n") {
+            let n = tokio::time::timeout(Duration::from_secs(60), stream.read(&mut tmp))
+                .await
+                .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "Chunk read timeout"))??;
+            if n == 0 {
+                return Ok(total_written);
+            }
+            pending.extend_from_slice(&tmp[..n]);
+        }
+        let crlf = pending.windows(2).position(|w| w == b"\r\n").unwrap();
+        let size_line = String::from_utf8_lossy(&pending[..crlf]);
+        let size_hex = size_line.split(';').next().unwrap_or("0").trim();
+        let chunk_size = usize::from_str_radix(size_hex, 16).unwrap_or(0);
+        pending.drain(..crlf + 2);
+        if chunk_size == 0 {
+            break;
+        }
+        let mut need = chunk_size;
+        while need > 0 {
+            if pending.is_empty() {
+                let n = tokio::time::timeout(Duration::from_secs(60), stream.read(&mut tmp))
+                    .await
+                    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "Chunk body timeout"))??;
+                if n == 0 {
+                    return Ok(total_written);
+                }
+                pending.extend_from_slice(&tmp[..n]);
+            }
+            let take = need.min(pending.len());
+            file.write_all(&pending[..take]).await?;
+            pending.drain(..take);
+            need -= take;
+            total_written += take as u64;
+            on_bytes(total_written);
+        }
+        // Consume trailing CRLF after chunk payload
+        while pending.len() < 2 {
+            let n = stream.read(&mut tmp).await?;
+            if n == 0 {
+                break;
+            }
+            pending.extend_from_slice(&tmp[..n]);
+        }
+        if pending.len() >= 2 && &pending[..2] == b"\r\n" {
+            pending.drain(..2);
+        }
+    }
+    Ok(total_written)
 }
 
 async fn handle_connection(
@@ -235,6 +328,7 @@ async fn handle_connection(
             .await
         }
         ("GET", "/api/info") => {
+            let dir = state.queue.receive_dir();
             write_json(
                 &mut stream,
                 "200 OK",
@@ -243,7 +337,7 @@ async fn handle_connection(
                     "platform": std::env::consts::OS,
                     "version": PROTOCOL_VERSION,
                     "http_port": TRANSFER_HTTP_PORT,
-                    "receive_dir": state.queue.receive_dir().to_string_lossy(),
+                    "receive_dir": clean_display_path(&dir.to_string_lossy()),
                     "modules": state.modules.list_statuses(),
                 }),
             )
@@ -277,6 +371,7 @@ async fn handle_connection(
         ("GET", "/api/files") => {
             let raw_dir = query
                 .get("path")
+                .filter(|s| !s.trim().is_empty())
                 .cloned()
                 .unwrap_or_else(|| state.queue.receive_dir().to_string_lossy().to_string());
             let show_hidden = query
@@ -335,7 +430,6 @@ async fn handle_connection(
             };
             stream.write_all(hdr.as_bytes()).await?;
 
-            // Stream in 1 MB chunks to maintain low RAM on i3-2130 / 8 GB PC
             let mut buf = vec![0u8; DEFAULT_CHUNK_SIZE];
             loop {
                 let n = file.read(&mut buf).await?;
@@ -344,7 +438,9 @@ async fn handle_connection(
                 }
                 stream.write_all(&buf[..n]).await?;
             }
-            stream.flush().await
+            stream.flush().await?;
+            let _ = stream.shutdown().await;
+            Ok(())
         }
         ("GET", "/api/upload/status") => {
             let id = query.get("id").cloned().unwrap_or_default();
@@ -367,8 +463,9 @@ async fn handle_connection(
             let safe_name = sanitize_filename(&decoded_name);
             let target_dir = headers
                 .get("x-target-dir")
+                .filter(|s| !s.trim().is_empty())
                 .map(PathBuf::from)
-                .unwrap_or_else(|| state.queue.receive_dir().to_path_buf());
+                .unwrap_or_else(|| state.queue.receive_dir());
             let _ = fs::create_dir_all(&target_dir).await;
             let target_path = target_dir.join(&safe_name);
 
@@ -380,6 +477,10 @@ async fn handle_connection(
                 .get("x-total-size")
                 .and_then(|s| s.parse::<u64>().ok())
                 .unwrap_or(0);
+            let is_chunked = headers
+                .get("transfer-encoding")
+                .map(|v| v.to_ascii_lowercase().contains("chunked"))
+                .unwrap_or(false);
             let content_len = headers
                 .get("content-length")
                 .and_then(|s| s.parse::<u64>().ok())
@@ -389,13 +490,19 @@ async fn handle_connection(
                 .cloned()
                 .unwrap_or_else(|| format!("rx-{}", crate::protocol::now_ms()));
 
+            let initial_total = if total_size > 0 {
+                total_size
+            } else {
+                offset + content_len
+            };
+
             state.queue.upsert(TransferItem {
                 id: transfer_id.clone(),
                 name: safe_name.clone(),
                 source_path: remote_ip.clone(),
-                target_path: target_path.to_string_lossy().to_string(),
+                target_path: clean_display_path(&target_path.to_string_lossy()),
                 direction: TransferDirection::Download,
-                total_bytes: if total_size > 0 { total_size } else { offset + content_len },
+                total_bytes: initial_total,
                 transferred_bytes: offset,
                 speed_mbps: 0.0,
                 state: TransferState::Running,
@@ -410,39 +517,54 @@ async fn handle_connection(
                 .await?;
             file.seek(SeekFrom::Start(offset)).await?;
 
-            let mut received = offset;
-            let mut remaining = content_len;
             let started = Instant::now();
-            let mut session_bytes: u64 = 0;
+            let mut received = offset;
 
-            if !leftover.is_empty() {
-                let take = (leftover.len() as u64).min(remaining) as usize;
-                file.write_all(&leftover[..take]).await?;
-                received += take as u64;
-                session_bytes += take as u64;
-                remaining -= take as u64;
-            }
+            if is_chunked {
+                let q = state.queue.clone();
+                let tid = transfer_id.clone();
+                let written = read_chunked_body_to_file(&mut stream, &mut file, &leftover, |w| {
+                    let secs = started.elapsed().as_secs_f64().max(0.001);
+                    let speed = (w as f64 / (1024.0 * 1024.0)) / secs;
+                    q.record_progress(&tid, offset + w, total_size.max(offset + w), (speed * 10.0).round() / 10.0);
+                })
+                .await?;
+                received += written;
+            } else {
+                let mut remaining = content_len;
+                let mut session_bytes: u64 = 0;
 
-            let mut buf = vec![0u8; DEFAULT_CHUNK_SIZE];
-            while remaining > 0 {
-                let to_read = (buf.len() as u64).min(remaining) as usize;
-                let n = stream.read(&mut buf[..to_read]).await?;
-                if n == 0 {
-                    break;
+                if !leftover.is_empty() && remaining > 0 {
+                    let take = (leftover.len() as u64).min(remaining) as usize;
+                    file.write_all(&leftover[..take]).await?;
+                    received += take as u64;
+                    session_bytes += take as u64;
+                    remaining -= take as u64;
                 }
-                file.write_all(&buf[..n]).await?;
-                received += n as u64;
-                session_bytes += n as u64;
-                remaining -= n as u64;
 
-                let secs = started.elapsed().as_secs_f64().max(0.001);
-                let speed_mbps = (session_bytes as f64 / (1024.0 * 1024.0)) / secs;
-                state.queue.record_progress(
-                    &transfer_id,
-                    received,
-                    total_size.max(received),
-                    (speed_mbps * 10.0).round() / 10.0,
-                );
+                let mut buf = vec![0u8; DEFAULT_CHUNK_SIZE];
+                while remaining > 0 {
+                    let to_read = (buf.len() as u64).min(remaining) as usize;
+                    let n = tokio::time::timeout(Duration::from_secs(60), stream.read(&mut buf[..to_read]))
+                        .await
+                        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "Upload read timeout"))??;
+                    if n == 0 {
+                        break;
+                    }
+                    file.write_all(&buf[..n]).await?;
+                    received += n as u64;
+                    session_bytes += n as u64;
+                    remaining -= n as u64;
+
+                    let secs = started.elapsed().as_secs_f64().max(0.001);
+                    let speed_mbps = (session_bytes as f64 / (1024.0 * 1024.0)) / secs;
+                    state.queue.record_progress(
+                        &transfer_id,
+                        received,
+                        total_size.max(received),
+                        (speed_mbps * 10.0).round() / 10.0,
+                    );
+                }
             }
             file.flush().await?;
 

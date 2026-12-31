@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.linkpulse.app.data.LinkPulseUiState
@@ -41,8 +42,9 @@ fun QueueScreen(
     onTogglePauseAll: () -> Unit,
     onTogglePauseTask: (String) -> Unit,
     onClearCompleted: () -> Unit,
+    onCancelAll: () -> Unit,
 ) {
-    val hasCompleted = state.queue.any { it.state == TransferState.COMPLETED }
+    val hasCompleted = state.queue.any { it.state == TransferState.COMPLETED || it.state == TransferState.FAILED }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -53,7 +55,7 @@ fun QueueScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     "Transfer Queue",
                     fontSize = 18.sp,
@@ -67,31 +69,41 @@ fun QueueScreen(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (hasCompleted) {
+            if (state.queue.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (hasCompleted) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(LinkPulseColors.SurfaceContainerLow)
+                                .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(8.dp))
+                                .clickable(onClick = onClearCompleted)
+                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                        ) {
+                            Text("Clear Done", fontSize = 11.sp, color = LinkPulseColors.OnSurfaceVariant)
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(LinkPulseColors.SurfaceContainerLow)
-                            .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(8.dp))
-                            .clickable(onClick = onClearCompleted)
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .background(LinkPulseColors.StatusWarning.copy(alpha = 0.14f))
+                            .border(1.dp, LinkPulseColors.StatusWarning.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                            .clickable(onClick = onCancelAll)
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
                     ) {
-                        Text("Clear", fontSize = 12.sp, color = LinkPulseColors.OnSurfaceVariant)
+                        Text("Cancel All", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LinkPulseColors.StatusWarning)
                     }
-                }
-                if (state.queue.isNotEmpty()) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(LinkPulseColors.SurfaceContainerHigh)
                             .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(8.dp))
                             .clickable(onClick = onTogglePauseAll)
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = if (state.allPaused) "Resume All" else "Pause All",
-                            fontSize = 12.sp,
+                            text = if (state.allPaused) "Resume" else "Pause",
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             color = LinkPulseColors.OnSurface
                         )
@@ -127,7 +139,7 @@ fun QueueScreen(
                         color = LinkPulseColors.OnSurface
                     )
                     Text(
-                        "Send real files from Hub or Files tab to view live MB/s progress",
+                        "Send or download files from the Files tab to view live MB/s progress",
                         fontSize = 12.sp,
                         color = LinkPulseColors.OnSurfaceVariant
                     )
@@ -171,8 +183,11 @@ fun QueueScreen(
                             Text(
                                 text = task.name,
                                 fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
                                 color = LinkPulseColors.OnSurface,
-                                modifier = Modifier.weight(1f)
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -182,9 +197,10 @@ fun QueueScreen(
                                     text = statusText,
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
-                                    color = statusColor
+                                    color = statusColor,
+                                    maxLines = 1
                                 )
-                                if (!isDone) {
+                                if (!isDone && !isFailed) {
                                     Box(
                                         modifier = Modifier
                                             .size(28.dp)
@@ -227,7 +243,9 @@ fun QueueScreen(
                                 text = err,
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = LinkPulseColors.StatusWarning
+                                color = LinkPulseColors.StatusWarning,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

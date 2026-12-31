@@ -56,8 +56,9 @@ impl ScrcpyMirrorModule {
         // Stop existing session for this device if already running
         let _ = self.stop_for_device(device_id);
 
+        let scrcpy_bin = crate::adb::resolve_tool_path("scrcpy");
         let args = Self::build_command_args(serial, preset, device_name);
-        let child = Command::new("scrcpy")
+        let child = Command::new(&scrcpy_bin)
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -65,9 +66,9 @@ impl ScrcpyMirrorModule {
             .spawn()
             .map_err(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound {
-                    "scrcpy is not installed or not on PATH. Install scrcpy (winget install Genymobile.scrcpy) to enable screen mirroring.".to_string()
+                    "scrcpy was not found on PATH or standard WinGet/local folders. Install via 'winget install Genymobile.scrcpy' and click Check / Auto-Setup Paths.".to_string()
                 } else {
-                    format!("Failed to launch scrcpy: {e}")
+                    format!("Failed to launch scrcpy ({scrcpy_bin}): {e}")
                 }
             })?;
 

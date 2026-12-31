@@ -118,9 +118,9 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start min-w-0">
           {/* Live Video Preview */}
-          <div className="lg:col-span-3 rounded-2xl bg-dark-surface-container-lowest border border-dark-outline-variant overflow-hidden aspect-video flex items-center justify-center relative">
+          <div className="xl:col-span-7 min-w-0 rounded-2xl bg-dark-surface-container-lowest border border-dark-outline-variant overflow-hidden aspect-video flex items-center justify-center relative">
             {frameUrl ? (
               <img
                 src={frameUrl}
@@ -135,48 +135,54 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
                 <p className="text-sm text-dark-on-surface-variant">
                   No live video received on TCP :47780
                 </p>
-                <p className="text-xs font-mono text-dark-on-surface-variant/70">
-                  Enable Webcam &amp; Mic on {device.name} or toggle the switch →
+                <p className="text-xs font-mono text-dark-on-surface-variant/75">
+                  Enable Webcam &amp; Mic on {device.name} or toggle below
                 </p>
               </div>
             )}
           </div>
 
           {/* Controls */}
-          <div className="lg:col-span-2 flex flex-col gap-4">
-            <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-3">
-              <div className="flex justify-between items-center gap-3">
-                <div>
-                  <span className="text-sm font-medium block">
+          <div className="xl:col-span-5 min-w-0 flex flex-col gap-4">
+            <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-3 min-w-0 overflow-hidden">
+              <div className="flex justify-between items-center gap-3 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <span className="text-sm font-medium block truncate">
                     {resolution} {lens === 'rear' ? 'Rear' : 'Front'} Camera
                   </span>
-                  <span className="text-xs text-dark-on-surface-variant">
-                    CameraX JPEG frames over port :47780
+                  <span className="text-xs text-dark-on-surface-variant block truncate">
+                    CameraX JPEG frames over :47780
                   </span>
                 </div>
-                <ToggleSwitch
-                  checked={camEnabled}
-                  onChange={(next) => {
-                    setCamEnabled(next);
-                    pushConfig(next, micEnabled, lens, resolution);
-                  }}
-                  label="Toggle phone camera"
-                />
+                <div className="shrink-0">
+                  <ToggleSwitch
+                    checked={camEnabled}
+                    onChange={(next) => {
+                      setCamEnabled(next);
+                      pushConfig(next, micEnabled, lens, resolution);
+                    }}
+                    label="Toggle phone camera"
+                  />
+                </div>
               </div>
 
-              <div className="flex justify-between items-center gap-3 border-t border-dark-outline-variant pt-3">
-                <div>
-                  <span className="text-sm font-medium block">Phone Microphone</span>
-                  <span className="text-xs text-dark-on-surface-variant">48 kHz mono PCM16</span>
+              <div className="flex justify-between items-center gap-3 border-t border-dark-outline-variant pt-3 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <span className="text-sm font-medium block truncate">Phone Microphone</span>
+                  <span className="text-xs text-dark-on-surface-variant block truncate">
+                    48 kHz mono PCM16
+                  </span>
                 </div>
-                <ToggleSwitch
-                  checked={micEnabled}
-                  onChange={(next) => {
-                    setMicEnabled(next);
-                    pushConfig(camEnabled, next, lens, resolution);
-                  }}
-                  label="Toggle phone microphone"
-                />
+                <div className="shrink-0">
+                  <ToggleSwitch
+                    checked={micEnabled}
+                    onChange={(next) => {
+                      setMicEnabled(next);
+                      pushConfig(camEnabled, next, lens, resolution);
+                    }}
+                    label="Toggle phone microphone"
+                  />
+                </div>
               </div>
 
               {/* Audio VU Meter */}

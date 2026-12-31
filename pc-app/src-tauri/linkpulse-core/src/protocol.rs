@@ -176,9 +176,26 @@ pub struct ModuleStatus {
 pub struct EnvironmentTools {
     pub adb_available: bool,
     pub adb_version: Option<String>,
+    pub adb_path: Option<String>,
     pub scrcpy_available: bool,
     pub scrcpy_version: Option<String>,
+    pub scrcpy_path: Option<String>,
     pub receive_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CategoryStat {
+    pub count: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct StorageStats {
+    pub photos: CategoryStat,
+    pub videos: CategoryStat,
+    pub audio: CategoryStat,
+    pub documents: CategoryStat,
+    pub hidden: CategoryStat,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

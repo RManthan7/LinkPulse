@@ -5,6 +5,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+/// Strips Windows extended-length path prefixes (`\\?\` and `\\?\UNC\`) for clean UI display.
+pub fn clean_display_path(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        return rest.to_string();
+    }
+    raw.to_string()
+}
+
 /// Checks whether a path entry is hidden on the current OS (dotfiles on all platforms + FILE_ATTRIBUTE_HIDDEN on Windows).
 pub fn is_hidden_entry(name: &str, metadata: &fs::Metadata) -> bool {
     if is_dotfile_name(name) {
@@ -34,7 +45,7 @@ pub fn list_directory(
     } else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            format!("Directory not found: {}", dir_path.display()),
+            format!("Directory not found: {}", clean_display_path(&dir_path.to_string_lossy())),
         ));
     };
 
@@ -91,7 +102,7 @@ pub fn list_directory(
                 guess_mime(&name).to_string()
             },
             name,
-            path: path.to_string_lossy().to_string(),
+            path: clean_display_path(&path.to_string_lossy()),
             is_dir,
             is_hidden: hidden,
             category,
@@ -100,16 +111,17 @@ pub fn list_directory(
         });
     }
 
-    // Directories first, then alphabetical case-insensitive (dotfiles grouped cleanly)
     entries.sort_by(|a, b| {
         b.is_dir
             .cmp(&a.is_dir)
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 
-    let parent = canonical.parent().map(|p| p.to_string_lossy().to_string());
+    let parent = canonical
+        .parent()
+        .map(|p| clean_display_path(&p.to_string_lossy()));
     Ok(DirectoryListing {
-        path: canonical.to_string_lossy().to_string(),
+        path: clean_display_path(&canonical.to_string_lossy()),
         parent,
         show_hidden,
         entries,

@@ -1,14 +1,12 @@
-use linkpulse_core::adb::{
-    scan_usb_device_infos, send_control_action, setup_usb_tunnels,
-};
-use linkpulse_core::fs_browser::list_directory;
+use linkpulse_core::adb::{scan_usb_device_infos, send_control_action, setup_usb_tunnels};
+use linkpulse_core::fs_browser::{clean_display_path, list_directory};
 use linkpulse_core::protocol::{
     now_ms, DeviceInfo, DirectoryListing, EnvironmentTools, FileCategory, ModuleStatus,
-    PairingPayload, ScrcpyDeviceStatus, TransferItem, TransferState, WebcamStreamStatus,
-    TRANSFER_HTTP_PORT,
+    PairingPayload, ScrcpyDeviceStatus, StorageStats, TransferItem, TransferState,
+    WebcamStreamStatus, TRANSFER_HTTP_PORT,
 };
 use linkpulse_core::remote_client::{
-    download_from_phone, fetch_phone_files, set_phone_webcam, upload_to_phone,
+    download_from_phone, fetch_phone_files, fetch_phone_stats, set_phone_webcam, upload_to_phone,
 };
 use linkpulse_core::LinkPulseEngine;
 use std::path::{Path, PathBuf};
@@ -86,6 +84,107 @@ async fn get_environment_tools(state: State<'_, AppState>) -> Result<Environment
 }
 
 #[tauri::command]
+fn get_save_folder(state: State<'_, AppState>) -> String {
+    clean_display_path(&state.engine.queue.receive_dir().to_string_lossy())
+}
+
+#[tauri::command]
+fn set_save_folder(path: String, state: State<'_, AppState>) -> Result<String, String> {
+    let clean = clean_display_path(path.trim());
+    let updated = state
+        .engine
+        .queue
+        .set_receive_dir(PathBuf::from(&clean))
+        .map_err(|e| format!("Invalid save folder: {e}"))?;
+    let _ = state.engine.store.save_receive_dir(&updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn choose_save_folder(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        let current = clean_display_path(&state.engine.queue.receive_dir().to_string_lossy());
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Choose where LinkPulse saves received phone files'; $f.SelectedPath = '{}'; if ($f.ShowDialog() -eq 'OK') {{ Write-Output $f.SelectedPath }}",
+            current.replace('\'', "''")
+        );
+        let out = tokio::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", &script])
+            .output()
+            .await
+            .map_err(|e| format!("Failed to open folder picker: {e}"))?;
+        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if chosen.is_empty() {
+            return Ok(None);
+        }
+        let saved = state
+            .engine
+            .queue
+            .set_receive_dir(PathBuf::from(&chosen))
+            .map_err(|e| e.to_string())?;
+        let _ = state.engine.store.save_receive_dir(&saved);
+        return Ok(Some(saved));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = state;
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+async fn pick_and_upload_files(
+    device_id: String,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let Some(dev) = state.engine.store.get(&device_id) else {
+        return Err("Pair and select a device first".to_string());
+    };
+    #[cfg(windows)]
+    {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Multiselect = $true; $f.Title = 'Select files to send to phone'; if ($f.ShowDialog() -eq 'OK') { $f.FileNames | ForEach-Object { Write-Output $_ } }";
+        let out = tokio::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", script])
+            .output()
+            .await
+            .map_err(|e| format!("Failed to open file picker: {e}"))?;
+        let paths: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        let count = paths.len();
+        for (idx, p) in paths.into_iter().enumerate() {
+            let tid = format!("ul-{}-{idx}", now_ms());
+            let q = state.engine.queue.clone();
+            let d = dev.clone();
+            tokio::spawn(async move {
+                let _ = upload_to_phone(q, d.id, d.host, d.port, PathBuf::from(p), tid).await;
+            });
+        }
+        return Ok(count);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dev;
+        Ok(0)
+    }
+}
+
+#[tauri::command]
+async fn get_phone_stats(
+    device_id: String,
+    show_hidden: bool,
+    state: State<'_, AppState>,
+) -> Result<StorageStats, String> {
+    let Some(dev) = state.engine.store.get(&device_id) else {
+        return Err("Device not paired".to_string());
+    };
+    fetch_phone_stats(&dev.host, dev.port, show_hidden).await
+}
+
+#[tauri::command]
 async fn browse_phone_files(
     device_id: String,
     path: String,
@@ -107,7 +206,7 @@ fn browse_files(
     state: State<'_, AppState>,
 ) -> Result<DirectoryListing, String> {
     let target = if path.trim().is_empty() {
-        state.engine.queue.receive_dir().to_path_buf()
+        state.engine.queue.receive_dir()
     } else {
         Path::new(&path).to_path_buf()
     };
@@ -188,6 +287,11 @@ fn clear_completed_transfers(state: State<'_, AppState>) -> Vec<TransferItem> {
 }
 
 #[tauri::command]
+fn cancel_all_transfers(state: State<'_, AppState>) -> Vec<TransferItem> {
+    state.engine.queue.cancel_and_clear_all()
+}
+
+#[tauri::command]
 fn start_scrcpy(
     device_id: String,
     preset: String,
@@ -232,7 +336,7 @@ async fn send_device_control(
     send_control_action(
         &serial,
         &action,
-        Some(state.engine.queue.receive_dir().to_path_buf()),
+        Some(state.engine.queue.receive_dir()),
     )
     .await
 }
@@ -296,6 +400,11 @@ pub fn run() {
             get_pairing_payload,
             regenerate_pairing_pin,
             get_environment_tools,
+            get_save_folder,
+            set_save_folder,
+            choose_save_folder,
+            pick_and_upload_files,
+            get_phone_stats,
             browse_phone_files,
             browse_files,
             queue_download,
@@ -304,6 +413,7 @@ pub fn run() {
             set_transfer_paused,
             set_all_transfers_paused,
             clear_completed_transfers,
+            cancel_all_transfers,
             start_scrcpy,
             stop_scrcpy,
             get_scrcpy_status,

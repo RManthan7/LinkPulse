@@ -2,9 +2,8 @@ package com.linkpulse.app.core
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.ImageFormat
-import android.graphics.Rect
-import android.graphics.YuvImage
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -12,11 +11,11 @@ import android.os.Build
 import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
-import com.linkpulse.app.data.LinkPulseProtocol
 import com.linkpulse.app.data.PairedPc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,14 +25,15 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Phase 3 real CameraX live JPEG video + 48 kHz mono PCM16 AudioRecord streamer.
- * Wire protocol matches PC `linkpulse-core/src/modules/webcam.rs`:
- *   [tag: 1 byte (0x01=JPEG, 0x02=PCM16, 0x03=JSON meta)][len: 4 bytes BE][payload]
+ * Phase 3 CameraX live JPEG + 48 kHz mono PCM16 AudioRecord streamer.
+ * Fixes diagonal green-line tearing on Xiaomi/Redmi/Qualcomm/MediaTek devices by using
+ * `imageProxy.toBitmap()` (strict rowStride/pixelStride aware) + proper rotationDegrees.
  */
 class WebcamMicStreamer(
     private val context: Context,
@@ -47,6 +47,7 @@ class WebcamMicStreamer(
     private var cameraProvider: ProcessCameraProvider? = null
     private var audioRecord: AudioRecord? = null
     private val cameraExecutor = Executors.newSingleThreadExecutor()
+    private val encodeExecutor = Executors.newSingleThreadExecutor()
 
     private val FRAME_VIDEO_JPEG: Byte = 0x01
     private val FRAME_AUDIO_PCM: Byte = 0x02
@@ -60,15 +61,17 @@ class WebcamMicStreamer(
         lens: String,
         resolution: String,
         micEnabled: Boolean,
-        lifecycleOwner: LifecycleOwner?,
+        lifecycleOwner: LifecycleOwner,
         onStatus: (String) -> Unit,
     ) {
         stop()
         running.set(true)
         streamJob = scope.launch(Dispatchers.IO) {
             runCatching {
-                val sock = Socket(pc.host, pc.webcamPort)
+                val sock = Socket()
                 sock.tcpNoDelay = true
+                sock.connect(InetSocketAddress(pc.host, pc.webcamPort), 5000)
+                sock.soTimeout = 10_000
                 socket = sock
                 val dos = DataOutputStream(sock.getOutputStream())
                 output = dos
@@ -82,18 +85,16 @@ class WebcamMicStreamer(
                     .toByteArray(Charsets.UTF_8)
                 sendFrame(FRAME_META_JSON, hello)
 
-                if (lifecycleOwner != null) {
-                    launch(Dispatchers.Main) {
-                        bindCameraX(lifecycleOwner, lens, resolution, onStatus)
-                    }
+                launch(Dispatchers.Main) {
+                    bindCameraX(lifecycleOwner, lens, resolution, onStatus)
                 }
                 if (micEnabled) {
                     startAudio48k()
                 }
-                onStatus("Streaming $resolution $lens camera to ${pc.host}:${pc.webcamPort}")
+                onStatus("Live $resolution $lens → ${pc.host}:${pc.webcamPort}")
             }.onFailure { err ->
                 running.set(false)
-                onStatus("Webcam stream error: ${err.message}")
+                onStatus("Stream error: ${err.message}")
             }
         }
     }
@@ -115,30 +116,73 @@ class WebcamMicStreamer(
                 } else {
                     CameraSelector.DEFAULT_BACK_CAMERA
                 }
+
+                val resSelector = ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(targetSize, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
+                    )
+                    .build()
+
+                val isFront = lens == "front"
+                val jpegQuality = if (resolution == "1080p") 74 else 70
+
                 val analysis = ImageAnalysis.Builder()
-                    .setTargetResolution(targetSize)
+                    .setResolutionSelector(resSelector)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                     .also { ia ->
                         var lastSentMs = 0L
+                        val encoding = AtomicBoolean(false)
                         ia.setAnalyzer(cameraExecutor) { proxy ->
                             val now = System.currentTimeMillis()
-                            // Cap ~15 fps JPEG to keep CPU/battery cool on mid-range phones & i3-2130
-                            if (running.get() && now - lastSentMs >= 66L) {
-                                lastSentMs = now
-                                yuvImageProxyToJpeg(proxy, if (resolution == "1080p") 72 else 60)?.let { jpg ->
-                                    scope.launch(Dispatchers.IO) {
-                                        runCatching { sendFrame(FRAME_VIDEO_JPEG, jpg) }
+                            // ~25 fps target (38 ms spacing) — drop frame if encoder is busy
+                            if (!running.get() || now - lastSentMs < 38L || !encoding.compareAndSet(false, true)) {
+                                proxy.close()
+                                return@setAnalyzer
+                            }
+                            lastSentMs = now
+                            val rotation = proxy.imageInfo.rotationDegrees
+                            val rawBitmap = runCatching { proxy.toBitmap() }.getOrNull()
+                            proxy.close()
+
+                            if (rawBitmap == null) {
+                                encoding.set(false)
+                                return@setAnalyzer
+                            }
+
+                            encodeExecutor.execute {
+                                var rotated: Bitmap? = null
+                                try {
+                                    val finalBmp = if (rotation != 0 || isFront) {
+                                        val m = Matrix()
+                                        if (rotation != 0) m.postRotate(rotation.toFloat())
+                                        if (isFront) m.postScale(-1f, 1f)
+                                        rotated = Bitmap.createBitmap(
+                                            rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, m, true
+                                        )
+                                        rotated
+                                    } else {
+                                        rawBitmap
                                     }
+                                    val out = ByteArrayOutputStream(64 * 1024)
+                                    finalBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
+                                    val bytes = out.toByteArray()
+                                    if (running.get() && bytes.isNotEmpty()) {
+                                        runCatching { sendFrame(FRAME_VIDEO_JPEG, bytes) }
+                                    }
+                                } finally {
+                                    if (rotated != null && rotated !== rawBitmap) rotated.recycle()
+                                    rawBitmap.recycle()
+                                    encoding.set(false)
                                 }
                             }
-                            proxy.close()
                         }
                     }
                 provider.unbindAll()
                 provider.bindToLifecycle(lifecycleOwner, selector, analysis)
             }.onFailure { err ->
-                onStatus("CameraX bind failed: ${err.message}")
+                onStatus("CameraX error: ${err.message}")
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -163,7 +207,7 @@ class WebcamMicStreamer(
                 )
                 audioRecord = rec
                 rec.startRecording()
-                val buf = ByteArray(3840) // 40 ms chunks at 48 kHz mono PCM16
+                val buf = ByteArray(3840)
                 while (isActive && running.get()) {
                     val read = rec.read(buf, 0, buf.size)
                     if (read > 0) {
@@ -182,23 +226,6 @@ class WebcamMicStreamer(
         dos.write(payload)
         dos.flush()
     }
-
-    private fun yuvImageProxyToJpeg(proxy: ImageProxy, quality: Int): ByteArray? = runCatching {
-        val yBuffer = proxy.planes[0].buffer
-        val uBuffer = proxy.planes[1].buffer
-        val vBuffer = proxy.planes[2].buffer
-        val ySize = yBuffer.remaining()
-        val uSize = uBuffer.remaining()
-        val vSize = vBuffer.remaining()
-        val nv21 = ByteArray(ySize + uSize + vSize)
-        yBuffer.get(nv21, 0, ySize)
-        vBuffer.get(nv21, ySize, vSize)
-        uBuffer.get(nv21, ySize + vSize, uSize)
-        val yuv = YuvImage(nv21, ImageFormat.NV21, proxy.width, proxy.height, null)
-        val out = ByteArrayOutputStream()
-        yuv.compressToJpeg(Rect(0, 0, proxy.width, proxy.height), quality, out)
-        out.toByteArray()
-    }.getOrNull()
 
     fun stop() {
         running.set(false)

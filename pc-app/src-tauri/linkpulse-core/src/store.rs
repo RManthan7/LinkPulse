@@ -1,4 +1,5 @@
 use crate::protocol::DeviceInfo;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -8,17 +9,28 @@ use std::sync::{Arc, Mutex};
 #[derive(Debug, Clone)]
 pub struct DeviceStore {
     file_path: PathBuf,
+    settings_path: PathBuf,
     devices: Arc<Mutex<HashMap<String, DeviceInfo>>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AppSettings {
+    pub receive_dir: Option<String>,
 }
 
 impl DeviceStore {
     pub fn new(file_path: PathBuf) -> Self {
+        let settings_path = file_path
+            .parent()
+            .map(|p| p.join("settings.json"))
+            .unwrap_or_else(|| PathBuf::from("settings.json"));
         if let Some(parent) = file_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
         let loaded = load_from_disk(&file_path);
         Self {
             file_path,
+            settings_path,
             devices: Arc::new(Mutex::new(loaded)),
         }
     }
@@ -34,6 +46,24 @@ impl DeviceStore {
             return PathBuf::from(home).join(".config").join("linkpulse").join("paired_devices.json");
         }
         PathBuf::from("paired_devices.json")
+    }
+
+    pub fn load_settings(&self) -> AppSettings {
+        fs::read_to_string(&self.settings_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<AppSettings>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_receive_dir(&self, dir: &str) -> std::io::Result<()> {
+        let mut settings = self.load_settings();
+        settings.receive_dir = Some(dir.to_string());
+        if let Some(parent) = self.settings_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_string_pretty(&settings)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        fs::write(&self.settings_path, json)
     }
 
     pub fn list(&self) -> Vec<DeviceInfo> {
@@ -85,7 +115,6 @@ fn load_from_disk(path: &PathBuf) -> HashMap<String, DeviceInfo> {
     items
         .into_iter()
         .map(|mut d| {
-            // Persisted devices start offline until live heartbeat / ADB confirms presence
             d.online = false;
             (d.id.clone(), d)
         })

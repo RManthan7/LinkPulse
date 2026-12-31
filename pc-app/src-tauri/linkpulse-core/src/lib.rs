@@ -35,12 +35,19 @@ impl LinkPulseEngine {
             .map(|d| d.join(".linkpulse_devices.json"))
             .unwrap_or_else(DeviceStore::default_path);
         let store = DeviceStore::new(store_path);
+        let effective_receive = receive_dir.or_else(|| {
+            store
+                .load_settings()
+                .receive_dir
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+        });
         let name = pc_name.into();
         let id = format!("win11-{}", name.to_lowercase().replace(' ', "-"));
         Self {
             discovery: DiscoveryService::new(id, name.clone(), TRANSFER_HTTP_PORT),
             pairing: PairingManager::new(name.clone(), TRANSFER_HTTP_PORT, store.clone()),
-            queue: TransferQueue::new(receive_dir),
+            queue: TransferQueue::new(effective_receive),
             modules: ModuleRegistry::new(),
             store,
             pc_name: name,
@@ -68,7 +75,6 @@ impl LinkPulseEngine {
         let now = protocol::now_ms();
         self.store.mark_all_offline_older_than(now.saturating_sub(25_000));
 
-        // Update persisted devices if seen via live discovery or USB ADB
         let discovered = self.discovery.discovered_devices();
         let usb = scan_usb_device_infos().await;
         for live in discovered.into_iter().chain(usb.into_iter()) {
@@ -96,14 +102,18 @@ impl LinkPulseEngine {
     }
 
     pub async fn inspect_environment(&self) -> EnvironmentTools {
-        let adb_ver = check_tool_version("adb", &["version"]).await;
-        let scrcpy_ver = check_tool_version("scrcpy", &["--version"]).await;
+        let adb_bin = adb::resolve_tool_path("adb");
+        let scrcpy_bin = adb::resolve_tool_path("scrcpy");
+        let adb_ver = check_tool_version(&adb_bin, &["version"]).await;
+        let scrcpy_ver = check_tool_version(&scrcpy_bin, &["--version"]).await;
         EnvironmentTools {
             adb_available: adb_ver.is_some(),
             adb_version: adb_ver,
+            adb_path: Some(adb_bin),
             scrcpy_available: scrcpy_ver.is_some(),
             scrcpy_version: scrcpy_ver,
-            receive_dir: self.queue.receive_dir().to_string_lossy().to_string(),
+            scrcpy_path: Some(scrcpy_bin),
+            receive_dir: fs_browser::clean_display_path(&self.queue.receive_dir().to_string_lossy()),
         }
     }
 }
@@ -296,5 +306,33 @@ mod tests {
         assert_eq!(st.resolution, "720p");
         assert!(st.audio_active);
         assert!(m.get_frame_data_url("phone-cam-1").unwrap().starts_with("data:image/jpeg;base64,"));
+    }
+
+    #[test]
+    fn strips_windows_extended_path_prefix() {
+        assert_eq!(
+            fs_browser::clean_display_path(r"\\?\C:\Users\Me\Downloads\LinkPulse"),
+            r"C:\Users\Me\Downloads\LinkPulse"
+        );
+        assert_eq!(
+            fs_browser::clean_display_path(r"\\?\UNC\server\share\file.txt"),
+            r"\\server\share\file.txt"
+        );
+        assert_eq!(fs_browser::clean_display_path("/home/user/files"), "/home/user/files");
+    }
+
+    #[tokio::test]
+    async fn accepts_transfer_encoding_chunked_upload() {
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = LinkPulseEngine::new("TEST-PC", Some(tmp.path().to_path_buf()));
+        let port = engine.start_background_services(0).await.unwrap();
+
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let req = "POST /api/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nX-File-Name: chunked.txt\r\nX-Total-Size: 11\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nHello\r\n6\r\n World\r\n0\r\n\r\n";
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).await.unwrap();
+        assert!(resp.contains("\"complete\":true"));
+        assert_eq!(fs::read_to_string(tmp.path().join("chunked.txt")).unwrap(), "Hello World");
     }
 }

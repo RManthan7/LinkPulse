@@ -12,6 +12,13 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${value.toFixed(decimals)} ${units[idx]}`;
 }
 
+export function cleanPath(raw: string | null | undefined): string {
+  if (!raw) return '';
+  if (raw.startsWith('\\\\?\\UNC\\')) return '\\\\' + raw.slice(8);
+  if (raw.startsWith('\\\\?\\')) return raw.slice(4);
+  return raw;
+}
+
 export function formatSpeed(mbps: number): string {
   if (!Number.isFinite(mbps) || mbps <= 0) return '0.0 MB/s';
   return `${mbps.toFixed(1)} MB/s`;

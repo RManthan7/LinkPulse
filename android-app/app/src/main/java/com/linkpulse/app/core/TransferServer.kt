@@ -20,15 +20,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 
-/**
- * Embedded lightweight HTTP/1.1 server on port 47778 supporting:
- * - GET  /api/ping
- * - GET  /api/info (real model, battery, storage)
- * - GET  /api/files?path=...&show_hidden=true|false&category=all|photos|videos|audio|documents|hidden
- * - GET  /api/download?path=... (HTTP 206 Range resume)
- * - POST /api/upload (X-File-Name, X-Offset, preserves dotfiles!)
- * - POST /api/webcam/start & /api/webcam/stop
- */
 class TransferServer(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -45,6 +36,10 @@ class TransferServer(
                     serverSocket = ss
                     while (isActive) {
                         val client = ss.accept()
+                        runCatching {
+                            client.tcpNoDelay = true
+                            client.soTimeout = 60_000
+                        }
                         launch { runCatching { handleClient(client) } }
                     }
                 }
@@ -60,7 +55,7 @@ class TransferServer(
 
     private fun handleClient(socket: Socket) {
         socket.use { s ->
-            val input = BufferedInputStream(s.getInputStream())
+            val input = BufferedInputStream(s.getInputStream(), 64 * 1024)
             val out = s.getOutputStream()
             val headerBytes = readUntilHeaderEnd(input) ?: return
             val lines = String(headerBytes, Charsets.UTF_8).split("\r\n")
@@ -94,6 +89,50 @@ class TransferServer(
                             put("total_bytes", storage.second)
                         }
                     }
+                    writeJson(out, "200 OK", obj)
+                }
+
+                method == "GET" && path == "/api/stats" -> {
+                    val showHidden = query["show_hidden"] != "false"
+                    val root = Environment.getExternalStorageDirectory()
+                    val counts = mutableMapOf(
+                        FileCategory.PHOTOS to (0L to 0L),
+                        FileCategory.VIDEOS to (0L to 0L),
+                        FileCategory.AUDIO to (0L to 0L),
+                        FileCategory.DOCUMENTS to (0L to 0L),
+                        FileCategory.HIDDEN to (0L to 0L),
+                    )
+                    val queue = ArrayDeque<Pair<File, Int>>()
+                    queue.add(root to 0)
+                    var scanned = 0
+                    while (queue.isNotEmpty() && scanned < 6000) {
+                        val (dir, depth) = queue.removeFirst()
+                        if (depth > 5) continue
+                        val children = dir.listFiles() ?: continue
+                        for (file in children) {
+                            val hidden = file.isHidden || FileBrowser.isDotfile(file.name)
+                            if (hidden && !showHidden) continue
+                            if (file.isDirectory) {
+                                if (file.name == "proc" || file.name == "sys") continue
+                                queue.add(file to depth + 1)
+                            } else {
+                                scanned++
+                                val cat = FileBrowser.classify(file.name, hidden)
+                                val (c, b) = counts[cat] ?: (0L to 0L)
+                                counts[cat] = (c + 1L) to (b + file.length())
+                            }
+                        }
+                    }
+                    fun statJson(cat: FileCategory): JSONObject {
+                        val (c, b) = counts[cat] ?: (0L to 0L)
+                        return JSONObject().put("count", c).put("bytes", b)
+                    }
+                    val obj = JSONObject()
+                        .put("photos", statJson(FileCategory.PHOTOS))
+                        .put("videos", statJson(FileCategory.VIDEOS))
+                        .put("audio", statJson(FileCategory.AUDIO))
+                        .put("documents", statJson(FileCategory.DOCUMENTS))
+                        .put("hidden", statJson(FileCategory.HIDDEN))
                     writeJson(out, "200 OK", obj)
                 }
 

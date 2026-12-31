@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.linkpulse.app.data.FilesSource
 import com.linkpulse.app.theme.LinkPulseColors
 import com.linkpulse.app.theme.LinkPulseTheme
 import com.linkpulse.app.ui.components.BottomNavBar
@@ -28,7 +29,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val repo = (application as LinkPulseApp).repository
-        repo.attachLifecycleOwner(this)
 
         setContent {
             LinkPulseTheme {
@@ -52,10 +52,9 @@ class MainActivity : ComponentActivity() {
                             CompanionTab.HUB -> HubScreen(
                                 state = state,
                                 onSelectMode = repo::selectMode,
-                                onToggleCategory = repo::toggleQuickSendCategory,
-                                onSendSelected = {
-                                    repo.queueSelectedCategories()
-                                    activeTab = CompanionTab.QUEUE
+                                onOpenCategory = { cat ->
+                                    repo.openCategoryInFiles(cat)
+                                    activeTab = CompanionTab.FILES
                                 },
                                 onToggleWebcam = repo::toggleWebcamMic,
                                 onSetWebcamConfig = repo::setWebcamConfig,
@@ -66,18 +65,28 @@ class MainActivity : ComponentActivity() {
 
                             CompanionTab.FILES -> FilesScreen(
                                 state = state,
+                                onSetSource = repo::setFilesSource,
                                 onToggleShowHidden = repo::setShowHiddenFiles,
                                 onSelectCategory = repo::refreshFiles,
                                 onNavigate = repo::navigateToDirectory,
                                 onRefresh = { repo.refreshStoragePermissionAndFiles() },
-                                onSendFile = repo::queueSingleFile
+                                onToggleSelectFile = repo::toggleSelectFile,
+                                onSendSelected = {
+                                    repo.sendSelectedFiles()
+                                    activeTab = CompanionTab.QUEUE
+                                },
+                                onSendFile = { entry ->
+                                    if (state.filesSource == FilesSource.PC) repo.downloadPcFile(entry)
+                                    else repo.queueSingleFile(entry)
+                                }
                             )
 
                             CompanionTab.QUEUE -> QueueScreen(
                                 state = state,
                                 onTogglePauseAll = repo::togglePauseAll,
                                 onTogglePauseTask = repo::togglePauseTask,
-                                onClearCompleted = repo::clearCompleted
+                                onClearCompleted = repo::clearCompleted,
+                                onCancelAll = repo::cancelAllAndClear
                             )
 
                             CompanionTab.QR -> ScanQrScreen(

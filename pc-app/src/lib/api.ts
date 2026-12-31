@@ -127,17 +127,52 @@ export async function fetchEnvironmentTools(): Promise<EnvironmentTools | null> 
   const raw = await tauriInvoke<{
     adb_available: boolean;
     adb_version: string | null;
+    adb_path?: string | null;
     scrcpy_available: boolean;
     scrcpy_version: string | null;
+    scrcpy_path?: string | null;
     receive_dir: string;
   }>('get_environment_tools');
   return {
     adbAvailable: raw.adb_available,
     adbVersion: raw.adb_version,
+    adbPath: raw.adb_path ?? null,
     scrcpyAvailable: raw.scrcpy_available,
     scrcpyVersion: raw.scrcpy_version,
+    scrcpyPath: raw.scrcpy_path ?? null,
     receiveDir: raw.receive_dir,
   };
+}
+
+export async function getSaveFolder(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return tauriInvoke<string>('get_save_folder');
+}
+
+export async function chooseSaveFolder(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return tauriInvoke<string | null>('choose_save_folder');
+}
+
+export async function pickAndUploadFiles(deviceId: string): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return tauriInvoke<number>('pick_and_upload_files', { deviceId });
+}
+
+export async function fetchPhoneStats(
+  deviceId: string,
+  showHidden: boolean,
+): Promise<import('../types').StorageStats | null> {
+  if (!isTauriRuntime()) return null;
+  return tauriInvoke<import('../types').StorageStats>('get_phone_stats', {
+    deviceId,
+    showHidden,
+  });
+}
+
+export async function cancelAllHostTransfers(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await tauriInvoke('cancel_all_transfers');
 }
 
 export async function browsePhoneFiles(

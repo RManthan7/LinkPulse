@@ -86,11 +86,11 @@ export const TopBar: React.FC<TopBarProps> = ({
         </select>
       </div>
 
-      <div className="flex items-center gap-3 flex-wrap">
+      <div className="flex items-center gap-2.5 flex-wrap min-w-0 justify-end">
         <div
           role="group"
           aria-label="Connection mode"
-          className="inline-flex items-center gap-1 p-1 rounded-full bg-dark-surface-container-low border border-dark-outline-variant overflow-x-auto"
+          className="inline-flex items-center gap-0.5 p-1 rounded-full bg-dark-surface-container-low border border-dark-outline-variant overflow-x-auto max-w-full"
         >
           {MODES.map((m) => {
             const active = m === mode;
@@ -99,7 +99,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 key={m}
                 type="button"
                 onClick={() => onSelectMode(m)}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors shrink-0 ${
+                className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors shrink-0 ${
                   active
                     ? 'bg-dark-primary text-dark-on-primary'
                     : 'text-dark-on-surface-variant hover:text-dark-on-surface'
@@ -112,7 +112,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         <span
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-mono text-xs tabular-nums ${
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-mono text-xs tabular-nums shrink-0 ${
             liveSpeedLabel === 'Paused'
               ? 'bg-status-warning/10 border-status-warning/40 text-status-warning'
               : 'bg-dark-surface-container-high border-dark-outline-variant text-dark-primary'
