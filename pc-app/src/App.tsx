@@ -1,4 +1,5 @@
 import React from 'react';
+import { AiView } from './components/AiView';
 import { DevicesView } from './components/DevicesView';
 import { FileManagerView } from './components/FileManagerView';
 import { MirrorView } from './components/MirrorView';
@@ -101,8 +102,10 @@ export const App: React.FC = () => {
             <MirrorView
               device={store.activeDevice}
               tools={store.tools}
+              latencyMs={store.latencyMs}
               onRefreshTools={store.refreshTools}
               onGoPair={() => store.setActiveView('pairing')}
+              onLogError={store.logError}
             />
           )}
 
@@ -114,6 +117,17 @@ export const App: React.FC = () => {
           )}
 
           {store.activeView === 'remote' && <RemoteView />}
+
+          {store.activeView === 'ai' && (
+            <AiView
+              device={store.activeDevice}
+              latencyMs={store.latencyMs}
+              liveSpeedMbps={store.liveSpeedMbps}
+              files={store.files}
+              logs={store.diagnosticLogs}
+              onApplyEcoMirror={() => store.setActiveView('mirror')}
+            />
+          )}
 
           {store.activeView === 'pairing' && (
             <PairingView

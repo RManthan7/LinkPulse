@@ -72,6 +72,8 @@ interface RawPairingPayload {
   pin: string;
   usb_port: number;
   webcam_port: number;
+  remote_port?: number;
+  tunnel_url?: string | null;
   token: string;
 }
 
@@ -84,6 +86,8 @@ function mapPairing(raw: RawPairingPayload): PairingPayload {
     pin: raw.pin,
     usbPort: raw.usb_port,
     webcamPort: raw.webcam_port,
+    remotePort: raw.remote_port ?? 47781,
+    tunnelUrl: raw.tunnel_url ?? null,
     token: raw.token,
   };
 }
@@ -312,19 +316,81 @@ export async function clearHostCompletedTransfers(): Promise<void> {
 export async function startScrcpySession(
   deviceId: string,
   preset: 'eco' | 'balanced' | 'sharp',
+  startApp?: string,
+  newDisplay?: boolean,
 ): Promise<ScrcpyDeviceStatus> {
   const raw = await tauriInvoke<{
     device_id: string;
     running: boolean;
     preset: string;
     message: string;
-  }>('start_scrcpy', { deviceId, preset });
+  }>('start_scrcpy', {
+    deviceId,
+    preset,
+    startApp: startApp && startApp.trim() ? startApp.trim() : null,
+    newDisplay: Boolean(newDisplay),
+  });
   return {
     deviceId: raw.device_id,
     running: raw.running,
     preset: raw.preset,
     message: raw.message,
   };
+}
+
+export async function connectWifiAdb(host: string): Promise<string> {
+  return tauriInvoke<string>('connect_wifi_adb', { host });
+}
+
+export async function listPhoneApps(deviceId: string): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return tauriInvoke<string[]>('list_phone_apps', { deviceId });
+}
+
+export async function installCliTools(installAdb: boolean, installScrcpy: boolean): Promise<string> {
+  return tauriInvoke<string>('install_cli_tools', { installAdb, installScrcpy });
+}
+
+export async function fetchRemoteConfig(): Promise<import('../types').RemoteConfig | null> {
+  if (!isTauriRuntime()) return null;
+  const raw = await tauriInvoke<{
+    receive_dir: string | null;
+    tunnel_url: string | null;
+    tunnel_enabled: boolean;
+  }>('get_remote_config');
+  return {
+    receiveDir: raw.receive_dir,
+    tunnelUrl: raw.tunnel_url,
+    tunnelEnabled: raw.tunnel_enabled,
+  };
+}
+
+export async function saveRemoteConfig(
+  tunnelUrl: string | null,
+  tunnelEnabled: boolean,
+): Promise<import('../types').RemoteConfig | null> {
+  if (!isTauriRuntime()) return null;
+  const raw = await tauriInvoke<{
+    receive_dir: string | null;
+    tunnel_url: string | null;
+    tunnel_enabled: boolean;
+  }>('save_remote_config', { tunnelUrl, tunnelEnabled });
+  return {
+    receiveDir: raw.receive_dir,
+    tunnelUrl: raw.tunnel_url,
+    tunnelEnabled: raw.tunnel_enabled,
+  };
+}
+
+export async function pingDeviceLatency(deviceId: string): Promise<number | null> {
+  if (!isTauriRuntime()) return null;
+  return tauriInvoke<number>('ping_device_latency', { deviceId });
+}
+
+export async function fetchRemoteStats(): Promise<{ packetsReceived: number; lastEventMs: number } | null> {
+  if (!isTauriRuntime()) return null;
+  const raw = await tauriInvoke<{ packets_received: number; last_event_ms: number }>('get_remote_stats');
+  return { packetsReceived: raw.packets_received, lastEventMs: raw.last_event_ms };
 }
 
 export async function stopScrcpySession(deviceId: string): Promise<ScrcpyDeviceStatus> {

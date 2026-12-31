@@ -1,10 +1,13 @@
 package com.linkpulse.app.data
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.os.Environment
 import com.linkpulse.app.core.DiscoveryManager
 import com.linkpulse.app.core.FileBrowser
 import com.linkpulse.app.core.PairingClient
+import com.linkpulse.app.core.RemoteStreamClient
 import com.linkpulse.app.core.TransferEngine
 import com.linkpulse.app.core.TransferServer
 import com.linkpulse.app.core.WebcamForegroundService
@@ -17,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -54,6 +58,15 @@ data class LinkPulseUiState(
     val flashEnabled: Boolean = false,
     val pairingStatusMessage: String? = null,
     val remoteStatus: String = "Ready",
+    val remoteLatencyMs: Long? = null,
+    val remoteTransport: String = "UDP Wi-Fi",
+    val trackpadSensitivity: Float = 1.4f,
+    val geminiApiKey: String = "",
+    val geminiModel: String = "gemini-3.5-flash-lite",
+    val aiLang: String = "en",
+    val aiReply: String? = null,
+    val aiLoading: Boolean = false,
+    val diagnosticLogs: List<String> = emptyList(),
 ) {
     val liveSpeedLabel: String
         get() {
@@ -72,10 +85,31 @@ class LinkPulseRepository(private val context: Context) {
     private val _uiState = MutableStateFlow(
         LinkPulseUiState(
             pairedPc = loadPersistedPc(),
-            hasAllFilesAccess = FileBrowser.hasAllFilesAccess()
+            hasAllFilesAccess = FileBrowser.hasAllFilesAccess(),
+            trackpadSensitivity = prefs.getFloat("trackpad_sens", 1.4f).coerceIn(0.5f, 3.0f),
+            geminiApiKey = prefs.getString("gemini_key", "").orEmpty(),
+            geminiModel = prefs.getString("gemini_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite",
+            aiLang = prefs.getString("ai_lang", "en") ?: "en",
         )
     )
     val uiState: StateFlow<LinkPulseUiState> = _uiState.asStateFlow()
+
+    val remoteClient = RemoteStreamClient(scope) { latencyMs, transport ->
+        _uiState.update { it.copy(remoteLatencyMs = latencyMs, remoteTransport = transport) }
+    }
+
+    private fun logError(msg: String) {
+        _uiState.update { it.copy(diagnosticLogs = (listOf(msg) + it.diagnosticLogs).take(20)) }
+    }
+
+    private fun effectiveBaseUrl(pc: PairedPc): String {
+        val st = _uiState.value
+        return when {
+            st.mode == ConnectionMode.USB || pc.host == "127.0.0.1" -> "http://127.0.0.1:${pc.usbPort}"
+            st.mode == ConnectionMode.REMOTE && !pc.tunnelUrl.isNullOrBlank() -> pc.tunnelUrl.trimEnd('/')
+            else -> "http://${pc.host}:${pc.httpPort}"
+        }
+    }
 
     private val discovery = DiscoveryManager(context, scope) { discovered ->
         _uiState.update { st ->
@@ -84,6 +118,7 @@ class LinkPulseRepository(private val context: Context) {
             } else {
                 st.pairedPc
             }
+            if (updatedPaired != null) remoteClient.updateTarget(updatedPaired)
             st.copy(pairedPc = updatedPaired, discoveredPc = discovered)
         }
     }
@@ -104,6 +139,7 @@ class LinkPulseRepository(private val context: Context) {
     init {
         discovery.start()
         server.start()
+        _uiState.value.pairedPc?.let { remoteClient.updateTarget(it) }
         refreshFiles()
     }
 
@@ -432,21 +468,23 @@ class LinkPulseRepository(private val context: Context) {
         _uiState.update { it.copy(flashEnabled = enabled) }
     }
 
-    fun sendRemoteCommand(action: String, dx: Float = 0f, dy: Float = 0f, button: String = "left") {
+    fun setTrackpadSensitivity(value: Float) {
+        val clamped = value.coerceIn(0.5f, 3.0f)
+        prefs.edit().putFloat("trackpad_sens", clamped).apply()
+        _uiState.update { it.copy(trackpadSensitivity = clamped) }
+    }
+
+    fun sendRemoteCommand(action: String, text: String? = null) {
         val pc = _uiState.value.pairedPc ?: run {
             _uiState.update { it.copy(remoteStatus = "Pair a Windows PC first") }
             return
         }
         scope.launch {
             runCatching {
-                val payload = JSONObject()
-                    .put("action", action)
-                    .put("dx", dx.toDouble())
-                    .put("dy", dy.toDouble())
-                    .put("button", button)
-                    .toString()
-                    .toByteArray(Charsets.UTF_8)
-                val url = URL("http://${pc.host}:${pc.httpPort}/api/remote")
+                val json = JSONObject().put("action", action)
+                if (!text.isNullOrEmpty()) json.put("text", text)
+                val payload = json.toString().toByteArray(Charsets.UTF_8)
+                val url = URL("${effectiveBaseUrl(pc)}/api/remote")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 2500
@@ -464,18 +502,149 @@ class LinkPulseRepository(private val context: Context) {
                 conn.disconnect()
                 if (code == 401) {
                     _uiState.update { it.copy(remoteStatus = "Re-pair required (token rejected)") }
+                    logError("HTTP 401 on /api/remote — re-pair required")
                 } else if (code in 200..299) {
-                    if (action != "mouse_move") {
-                        val msg = runCatching { JSONObject(body).optString("message", action) }.getOrDefault(action)
-                        _uiState.update { it.copy(remoteStatus = msg) }
-                    }
+                    val msg = runCatching { JSONObject(body).optString("message", action) }.getOrDefault(action)
+                    _uiState.update { it.copy(remoteStatus = msg) }
                 } else {
                     _uiState.update { it.copy(remoteStatus = "Remote failed (HTTP $code)") }
+                    logError("Remote failed (HTTP $code)")
                 }
             }.onFailure { err ->
-                if (action != "mouse_move") {
-                    _uiState.update { it.copy(remoteStatus = "Unreachable: ${err.message}") }
+                _uiState.update { it.copy(remoteStatus = "Unreachable: ${err.message}") }
+                logError("Remote unreachable: ${err.message}")
+            }
+        }
+    }
+
+    fun pushClipboardToPc() {
+        val pc = _uiState.value.pairedPc ?: return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        if (clipText.isEmpty()) {
+            _uiState.update { it.copy(remoteStatus = "Phone clipboard is empty") }
+            return
+        }
+        scope.launch {
+            runCatching {
+                val payload = JSONObject().put("text", clipText).toString().toByteArray(Charsets.UTF_8)
+                val url = URL("${effectiveBaseUrl(pc)}/api/clipboard")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 3000
+                    readTimeout = 3000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    pc.sessionToken?.let { setRequestProperty("X-LinkPulse-Token", it) }
+                    setFixedLengthStreamingMode(payload.size)
                 }
+                conn.outputStream.use { it.write(payload); it.flush() }
+                val code = conn.responseCode
+                conn.disconnect()
+                if (code in 200..299) {
+                    _uiState.update { it.copy(remoteStatus = "Sent ${clipText.length} chars to PC clipboard") }
+                } else {
+                    _uiState.update { it.copy(remoteStatus = "Clipboard push failed (HTTP $code)") }
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(remoteStatus = "Clipboard push error: ${err.message}") }
+            }
+        }
+    }
+
+    fun pullClipboardFromPc() {
+        val pc = _uiState.value.pairedPc ?: return
+        scope.launch {
+            runCatching {
+                val url = URL("${effectiveBaseUrl(pc)}/api/clipboard")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3000
+                    readTimeout = 3000
+                    pc.sessionToken?.let { setRequestProperty("X-LinkPulse-Token", it) }
+                }
+                val text = conn.inputStream.bufferedReader().readText()
+                conn.disconnect()
+                val pcText = JSONObject(text).optString("text", "")
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("LinkPulse PC", pcText))
+                _uiState.update { it.copy(remoteStatus = "Copied ${pcText.length} chars from PC clipboard") }
+            }.onFailure { err ->
+                _uiState.update { it.copy(remoteStatus = "Clipboard pull error: ${err.message}") }
+            }
+        }
+    }
+
+    fun saveAiSettings(apiKey: String, model: String, lang: String) {
+        prefs.edit()
+            .putString("gemini_key", apiKey.trim())
+            .putString("gemini_model", model)
+            .putString("ai_lang", lang)
+            .apply()
+        _uiState.update { it.copy(geminiApiKey = apiKey.trim(), geminiModel = model, aiLang = lang) }
+    }
+
+    fun askLinkPulseAi(task: String) {
+        val st = _uiState.value
+        val isHinglish = st.aiLang == "hinglish"
+        if (st.geminiApiKey.isBlank()) {
+            val rtt = st.remoteLatencyMs
+            val advice = when {
+                rtt != null && rtt > 90 -> if (isHinglish)
+                    "Optimizer: High latency ($rtt ms). USB cable use karo ya Scrcpy 720p 30fps rakho."
+                else
+                    "Optimizer: High latency ($rtt ms). Switch to USB or set Scrcpy to 720p 30fps."
+                st.diagnosticLogs.isNotEmpty() -> if (isHinglish)
+                    "Last error: ${st.diagnosticLogs.first()} — Same Wi-Fi/hotspot check karo ya USB tunnel use karo."
+                else
+                    "Last error: ${st.diagnosticLogs.first()} — Check Wi-Fi/hotspot match or switch to USB."
+                else -> if (isHinglish)
+                    "Link healthy! RTT: ${rtt ?: "N/A"} ms (${st.remoteTransport}). Gemini key add karke deep AI help lo."
+                else
+                    "Link healthy! RTT: ${rtt ?: "N/A"} ms (${st.remoteTransport}). Add a Gemini key for deep AI fixes."
+            }
+            _uiState.update { it.copy(aiReply = advice) }
+            return
+        }
+
+        _uiState.update { it.copy(aiLoading = true, aiReply = null) }
+        scope.launch {
+            runCatching {
+                val langInstruction = if (isHinglish) "Reply clearly in simple Hinglish." else "Reply concisely in plain English."
+                val prompt = "$langInstruction You are LinkPulse AI helper.\nMode: ${st.mode.label}\nRTT: ${st.remoteLatencyMs} ms (${st.remoteTransport})\nLogs: ${st.diagnosticLogs.take(6)}\nQuestion: $task"
+                val reqBody = JSONObject().put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                    )
+                ).toString().toByteArray(Charsets.UTF_8)
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${st.geminiModel}:generateContent?key=${st.geminiApiKey}")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8000
+                    readTimeout = 15000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setFixedLengthStreamingMode(reqBody.size)
+                }
+                conn.outputStream.use { it.write(reqBody); it.flush() }
+                val code = conn.responseCode
+                val respText = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()?.readText().orEmpty()
+                conn.disconnect()
+                if (code in 200..299) {
+                    val answer = JSONObject(respText)
+                        .getJSONArray("candidates")
+                        .getJSONObject(0)
+                        .getJSONObject("content")
+                        .getJSONArray("parts")
+                        .getJSONObject(0)
+                        .optString("text", "No response")
+                    _uiState.update { it.copy(aiLoading = false, aiReply = answer) }
+                } else {
+                    _uiState.update { it.copy(aiLoading = false, aiReply = "Gemini error HTTP $code") }
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(aiLoading = false, aiReply = "AI request failed: ${err.message}") }
             }
         }
     }
@@ -496,9 +665,11 @@ class LinkPulseRepository(private val context: Context) {
             val res = PairingClient.pairWithPin(context, targetHost, LinkPulseProtocol.TRANSFER_HTTP_PORT, pin)
             res.onSuccess { pc ->
                 persistPc(pc)
+                remoteClient.updateTarget(pc)
                 _uiState.update { it.copy(pairedPc = pc, pairingStatusMessage = "Paired with ${pc.name}!") }
             }.onFailure { err ->
                 _uiState.update { it.copy(pairingStatusMessage = "Pairing failed: ${err.message}") }
+                logError("Pairing failed: ${err.message}")
             }
         }
     }
@@ -509,11 +680,18 @@ class LinkPulseRepository(private val context: Context) {
         scope.launch {
             val res = PairingClient.pairWithPin(context, payload.host, payload.port, payload.pin)
             res.onSuccess { pc ->
-                val full = pc.copy(webcamPort = payload.webcamPort, usbPort = payload.usbPort)
+                val full = pc.copy(
+                    webcamPort = payload.webcamPort,
+                    usbPort = payload.usbPort,
+                    remotePort = payload.remotePort,
+                    tunnelUrl = payload.tunnelUrl ?: pc.tunnelUrl
+                )
                 persistPc(full)
+                remoteClient.updateTarget(full)
                 _uiState.update { it.copy(pairedPc = full, pairingStatusMessage = "Paired with ${full.name} via QR!") }
             }.onFailure { err ->
                 _uiState.update { it.copy(pairingStatusMessage = "QR pairing failed: ${err.message}") }
+                logError("QR pairing failed: ${err.message}")
             }
         }
     }
@@ -524,10 +702,12 @@ class LinkPulseRepository(private val context: Context) {
             host = "127.0.0.1",
             httpPort = LinkPulseProtocol.ADB_REVERSE_PORT,
             webcamPort = LinkPulseProtocol.WEBCAM_TCP_PORT,
+            remotePort = LinkPulseProtocol.REMOTE_PORT,
             paired = true,
             online = true
         )
         persistPc(pc)
+        remoteClient.updateTarget(pc)
         _uiState.update {
             it.copy(
                 mode = ConnectionMode.USB,
@@ -539,13 +719,15 @@ class LinkPulseRepository(private val context: Context) {
 
     fun unpairPc() {
         WebcamForegroundService.stop(context)
-        prefs.edit().clear().apply()
+        remoteClient.updateTarget(null)
+        prefs.edit().remove("host").remove("name").remove("token").remove("tunnelUrl").apply()
         _uiState.update {
             it.copy(
                 pairedPc = null,
                 pcFiles = emptyList(),
                 webcamMicEnabled = false,
                 webcamStatus = "Standby",
+                remoteLatencyMs = null,
                 pairingStatusMessage = "Unpaired"
             )
         }
@@ -558,6 +740,8 @@ class LinkPulseRepository(private val context: Context) {
             .putInt("httpPort", pc.httpPort)
             .putInt("usbPort", pc.usbPort)
             .putInt("webcamPort", pc.webcamPort)
+            .putInt("remotePort", pc.remotePort)
+            .putString("tunnelUrl", pc.tunnelUrl)
             .putString("token", pc.sessionToken)
             .apply()
     }
@@ -571,6 +755,8 @@ class LinkPulseRepository(private val context: Context) {
             httpPort = prefs.getInt("httpPort", LinkPulseProtocol.TRANSFER_HTTP_PORT),
             usbPort = prefs.getInt("usbPort", LinkPulseProtocol.ADB_REVERSE_PORT),
             webcamPort = prefs.getInt("webcamPort", LinkPulseProtocol.WEBCAM_TCP_PORT),
+            remotePort = prefs.getInt("remotePort", LinkPulseProtocol.REMOTE_PORT),
+            tunnelUrl = prefs.getString("tunnelUrl", null),
             sessionToken = prefs.getString("token", null),
             paired = true,
             online = false
@@ -579,6 +765,7 @@ class LinkPulseRepository(private val context: Context) {
 
     fun shutdown() {
         WebcamForegroundService.stop(context)
+        remoteClient.stop()
         discovery.stop()
         server.stop()
     }

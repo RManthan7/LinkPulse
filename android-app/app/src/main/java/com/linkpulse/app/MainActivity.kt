@@ -61,7 +61,9 @@ class MainActivity : ComponentActivity() {
                                 onSetWebcamConfig = repo::setWebcamConfig,
                                 onToggleMirror = repo::toggleAppMirror,
                                 onGoScanQr = { activeTab = CompanionTab.QR },
-                                onUnpairPc = repo::unpairPc
+                                onUnpairPc = repo::unpairPc,
+                                onSaveAiSettings = repo::saveAiSettings,
+                                onAskAi = repo::askLinkPulseAi
                             )
 
                             CompanionTab.FILES -> FilesScreen(
@@ -92,7 +94,15 @@ class MainActivity : ComponentActivity() {
 
                             CompanionTab.REMOTE -> RemoteScreen(
                                 state = state,
+                                onMoveDelta = { dx, dy -> repo.remoteClient.addMove(dx, dy) },
+                                onScrollDelta = { dx, dy -> repo.remoteClient.addScroll(dx, dy) },
+                                onBinaryClick = { btn -> repo.remoteClient.sendClick(btn) },
+                                onBinaryMouseDown = { btn -> repo.remoteClient.sendMouseDown(btn) },
+                                onBinaryMouseUp = { btn -> repo.remoteClient.sendMouseUp(btn) },
                                 onRemoteAction = repo::sendRemoteCommand,
+                                onSensitivityChange = repo::setTrackpadSensitivity,
+                                onPushClipboard = repo::pushClipboardToPc,
+                                onPullClipboard = repo::pullClipboardFromPc,
                                 onGoScanQr = { activeTab = CompanionTab.QR }
                             )
 

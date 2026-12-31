@@ -3,9 +3,9 @@ import {
   FolderOpen,
   MonitorSmartphone,
   QrCode,
-  Radio,
   Sliders,
   Smartphone,
+  Sparkles,
   Video,
   Zap,
 } from 'lucide-react';
@@ -29,6 +29,7 @@ const NAV_ITEMS: Array<{
   { id: 'mirror', label: 'App Mirror', Icon: MonitorSmartphone },
   { id: 'webcam', label: 'Webcam & Mic', Icon: Video },
   { id: 'remote', label: 'PC Remote', Icon: Sliders },
+  { id: 'ai', label: 'LinkPulse AI', Icon: Sparkles },
 ];
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -41,9 +42,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <aside className="hidden md:flex w-60 shrink-0 min-h-screen bg-dark-surface-container-lowest border-r border-dark-outline-variant flex-col justify-between p-4 sticky top-0 h-screen">
       <div className="flex flex-col gap-6 min-w-0">
         <div className="flex items-center gap-2.5 px-2">
-          <div className="w-8 h-8 rounded-lg bg-dark-primary text-dark-on-primary flex items-center justify-center shrink-0">
-            <Radio className="w-4 h-4" />
-          </div>
+          <img
+            src="/linkpulse-icon.png"
+            alt="LinkPulse"
+            className="w-8 h-8 rounded-lg object-cover shrink-0"
+          />
           <div className="flex flex-col leading-tight min-w-0">
             <span className="font-headline text-sm font-semibold tracking-tight truncate">
               LinkPulse

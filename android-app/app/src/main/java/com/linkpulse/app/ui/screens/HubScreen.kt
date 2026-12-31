@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Movie
@@ -36,14 +37,21 @@ import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,6 +73,8 @@ fun HubScreen(
     onToggleMirror: (Boolean) -> Unit,
     onGoScanQr: () -> Unit,
     onUnpairPc: () -> Unit,
+    onSaveAiSettings: (apiKey: String, model: String, lang: String) -> Unit,
+    onAskAi: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val camMicLauncher = rememberLauncherForActivityResult(
@@ -388,6 +398,91 @@ fun HubScreen(
                     checked = state.allowAppMirror,
                     onCheckedChange = onToggleMirror
                 )
+            }
+        }
+
+        // LinkPulse AI — Zero-RAM Latency Optimizer + optional BYOK Gemini Helper
+        var aiExpanded by remember { mutableStateOf(false) }
+        var keyDraft by remember(state.geminiApiKey) { mutableStateOf(state.geminiApiKey) }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(LinkPulseColors.SurfaceContainerLow)
+                .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(16.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { aiExpanded = !aiExpanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.AutoAwesome, "LinkPulse AI", tint = LinkPulseColors.Primary, modifier = Modifier.size(18.dp))
+                    Column {
+                        Text("LinkPulse AI", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = LinkPulseColors.OnSurface)
+                        Text(
+                            text = "RTT: ${state.remoteLatencyMs?.let { "${it} ms" } ?: "—"} • ${state.remoteTransport}",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = LinkPulseColors.OnSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    text = if (aiExpanded) "Hide" else "Open",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LinkPulseColors.Primary
+                )
+            }
+
+            if (aiExpanded) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallChip("English", state.aiLang != "hinglish") {
+                        onSaveAiSettings(keyDraft, state.geminiModel, "en")
+                    }
+                    SmallChip("Hinglish", state.aiLang == "hinglish") {
+                        onSaveAiSettings(keyDraft, state.geminiModel, "hinglish")
+                    }
+                }
+                OutlinedTextField(
+                    value = keyDraft,
+                    onValueChange = { keyDraft = it },
+                    placeholder = { Text("Gemini API key (optional)", fontSize = 11.sp) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = LinkPulseColors.Primary,
+                        unfocusedBorderColor = LinkPulseColors.OutlineVariant,
+                        focusedTextColor = LinkPulseColors.OnSurface,
+                        unfocusedTextColor = LinkPulseColors.OnSurface
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    SmallChip("Save Key", false) {
+                        onSaveAiSettings(keyDraft, state.geminiModel, state.aiLang)
+                    }
+                    SmallChip(if (state.aiLoading) "Thinking..." else "Troubleshoot Link", true) {
+                        onAskAi("Diagnose my current connection latency and recent errors.")
+                    }
+                }
+                state.aiReply?.let { ans ->
+                    Text(
+                        text = ans,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = LinkPulseColors.OnSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LinkPulseColors.SurfaceContainerLowest)
+                            .border(1.dp, LinkPulseColors.Primary.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    )
+                }
             }
         }
 

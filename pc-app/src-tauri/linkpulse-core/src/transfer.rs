@@ -334,7 +334,7 @@ async fn handle_connection(
             write_json(
                 &mut stream,
                 "200 OK",
-                &json!({ "ok": true, "app": "LinkPulse", "version": PROTOCOL_VERSION }),
+                &json!({ "ok": true, "app": "LinkPulse", "version": PROTOCOL_VERSION, "ts_ms": crate::protocol::now_ms() }),
             )
             .await
         }
@@ -389,7 +389,7 @@ async fn handle_connection(
                 .get("content-length")
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(0)
-                .min(16 * 1024);
+                .min(32 * 1024);
             let mut body = leftover;
             while body.len() < content_len {
                 let mut tmp = vec![0u8; (content_len - body.len()).min(2048)];
@@ -409,9 +409,49 @@ async fn handle_connection(
             let dx = v.get("dx").and_then(|n| n.as_f64()).unwrap_or(0.0);
             let dy = v.get("dy").and_then(|n| n.as_f64()).unwrap_or(0.0);
             let button = v.get("button").and_then(|b| b.as_str()).unwrap_or("left");
-            match state.modules.remote.execute_action(action, dx, dy, button) {
+            let text = v.get("text").and_then(|t| t.as_str());
+            match state.modules.remote.execute_action(action, dx, dy, button, text) {
                 Ok(msg) => write_json(&mut stream, "200 OK", &json!({ "ok": true, "message": msg })).await,
                 Err(err) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": err })).await,
+            }
+        }
+        ("GET", "/api/clipboard") => {
+            if !is_authorized(&remote_ip, &headers, &state) {
+                return write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Pairing token required" })).await;
+            }
+            match state.modules.remote.get_clipboard_text() {
+                Ok(text) => write_json(&mut stream, "200 OK", &json!({ "ok": true, "text": text })).await,
+                Err(e) => write_json(&mut stream, "500 Internal Server Error", &json!({ "ok": false, "error": e })).await,
+            }
+        }
+        ("POST", "/api/clipboard") => {
+            if !is_authorized(&remote_ip, &headers, &state) {
+                return write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Pairing token required" })).await;
+            }
+            let content_len = headers
+                .get("content-length")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0)
+                .min(256 * 1024);
+            let mut body = leftover;
+            while body.len() < content_len {
+                let mut tmp = vec![0u8; (content_len - body.len()).min(4096)];
+                let n = stream.read(&mut tmp).await?;
+                if n == 0 {
+                    break;
+                }
+                body.extend_from_slice(&tmp[..n]);
+            }
+            let v: serde_json::Value = match serde_json::from_slice(&body[..body.len().min(content_len)]) {
+                Ok(val) => val,
+                Err(e) => {
+                    return write_json(&mut stream, "400 Bad Request", &json!({ "error": e.to_string() })).await;
+                }
+            };
+            let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("");
+            match state.modules.remote.set_clipboard_text(text) {
+                Ok(()) => write_json(&mut stream, "200 OK", &json!({ "ok": true, "chars": text.chars().count() })).await,
+                Err(e) => write_json(&mut stream, "500 Internal Server Error", &json!({ "ok": false, "error": e })).await,
             }
         }
         ("GET", "/api/info") => {

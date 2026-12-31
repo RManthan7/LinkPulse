@@ -14,6 +14,7 @@ import {
   getSaveFolder,
   isTauriRuntime,
   pickAndUploadFiles,
+  pingDeviceLatency,
   queuePhoneDownload,
   regeneratePinOnHost,
   removePairedDevice,
@@ -26,6 +27,7 @@ import { cleanPath, formatSpeed, generatePin, isDotfile } from '../lib/format';
 import type {
   ConnectionMode,
   DeviceInfo,
+  DiagnosticLog,
   EnvironmentTools,
   FileCategory,
   FileEntry,
@@ -43,6 +45,8 @@ const EMPTY_PAIRING: PairingPayload = {
   pin: '------',
   usbPort: 47779,
   webcamPort: 47780,
+  remotePort: 47781,
+  tunnelUrl: null,
   token: '',
 };
 
@@ -77,6 +81,13 @@ export function useLinkPulseStore() {
   );
   const [tools, setTools] = useState<EnvironmentTools | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [diagnosticLogs, setDiagnosticLogs] = useState<DiagnosticLog[]>([]);
+
+  const logError = useCallback((source: string, message: string) => {
+    const time = new Date().toLocaleTimeString([], { hour12: false });
+    setDiagnosticLogs((prev) => [{ id: `${Date.now()}-${Math.random()}`, time, source, message }, ...prev].slice(0, 30));
+  }, []);
 
   const activeDevice = useMemo(
     () => devices.find((d) => d.id === activeDeviceId) ?? devices[0] ?? null,
@@ -88,6 +99,30 @@ export function useLinkPulseStore() {
       setMode(activeDevice.mode);
     }
   }, [activeDevice?.id]);
+
+  // Real RTT ping every 5s when a paired device is online (feeds AI Latency Optimizer)
+  useEffect(() => {
+    if (!activeDevice || !activeDevice.online || !isTauriRuntime()) {
+      setLatencyMs(null);
+      return;
+    }
+    let cancelled = false;
+    const ping = () => {
+      pingDeviceLatency(activeDevice.id)
+        .then((ms) => {
+          if (!cancelled && ms !== null) setLatencyMs(ms);
+        })
+        .catch(() => {
+          if (!cancelled) setLatencyMs(null);
+        });
+    };
+    ping();
+    const t = window.setInterval(ping, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+    };
+  }, [activeDevice?.id, activeDevice?.online]);
 
   const refreshTools = useCallback(async () => {
     const t = await fetchEnvironmentTools().catch(() => null);
@@ -425,7 +460,11 @@ export function useLinkPulseStore() {
     setActiveDeviceId,
     mode,
     setMode,
+    liveSpeedMbps,
     liveSpeedLabel,
+    latencyMs,
+    diagnosticLogs,
+    logError,
     showHidden,
     setShowHidden,
     filesSource,

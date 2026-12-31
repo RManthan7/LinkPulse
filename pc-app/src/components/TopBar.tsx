@@ -83,6 +83,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <option value="mirror">App Mirror</option>
           <option value="webcam">Webcam &amp; Mic</option>
           <option value="remote">PC Remote</option>
+          <option value="ai">LinkPulse AI</option>
           <option value="pairing">Easy Pairing</option>
         </select>
       </div>

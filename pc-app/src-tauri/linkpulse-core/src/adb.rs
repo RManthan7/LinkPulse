@@ -1,6 +1,7 @@
 use crate::fs_browser::default_receive_dir;
 use crate::protocol::{
-    now_ms, ConnectionMode, DeviceInfo, ADB_REVERSE_PORT, TRANSFER_HTTP_PORT, WEBCAM_TCP_PORT,
+    now_ms, ConnectionMode, DeviceInfo, ADB_REVERSE_PORT, REMOTE_PORT, TRANSFER_HTTP_PORT,
+    WEBCAM_TCP_PORT,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -226,6 +227,7 @@ pub async fn setup_usb_tunnels(serial: &str) -> Result<(), String> {
         ("forward", TRANSFER_HTTP_PORT, TRANSFER_HTTP_PORT),
         ("reverse", ADB_REVERSE_PORT, TRANSFER_HTTP_PORT),
         ("reverse", WEBCAM_TCP_PORT, WEBCAM_TCP_PORT),
+        ("reverse", REMOTE_PORT, REMOTE_PORT),
     ] {
         let out = silent_tokio_cmd(&adb)
             .args([
@@ -245,6 +247,101 @@ pub async fn setup_usb_tunnels(serial: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Connects to an Android phone over Wi-Fi ADB (`<ip>:<port>`, defaulting port to 5555).
+pub async fn connect_wifi_adb(host_or_addr: &str) -> Result<String, String> {
+    let trimmed = host_or_addr.trim();
+    if trimmed.is_empty() {
+        return Err("Enter phone IP address (e.g., 192.168.1.12 or 192.168.1.12:5555)".into());
+    }
+    let target = if trimmed.contains(':') {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}:5555")
+    };
+    let adb = resolve_tool_path("adb");
+    let out = silent_tokio_cmd(&adb)
+        .args(["connect", &target])
+        .output()
+        .await
+        .map_err(|e| format!("adb not found ({adb}): {e}"))?;
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+    .trim()
+    .to_string();
+    let lower = text.to_lowercase();
+    if lower.contains("connected to") || lower.contains("already connected") {
+        reset_adb_backoff();
+        Ok(text)
+    } else {
+        Err(format!(
+            "{text} — Ensure Wireless Debugging is ON or plug in USB once and run: adb tcpip 5555"
+        ))
+    }
+}
+
+/// Lists installed third-party Android package names for Scrcpy Single-App Window Mode.
+pub async fn list_third_party_packages(serial: &str) -> Result<Vec<String>, String> {
+    let adb = resolve_tool_path("adb");
+    let out = silent_tokio_cmd(&adb)
+        .args(["-s", serial, "shell", "pm", "list", "packages", "-3"])
+        .output()
+        .await
+        .map_err(|e| format!("adb not found ({adb}): {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    let mut pkgs: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("package:").map(|p| p.trim().to_string()))
+        .filter(|p| !p.is_empty())
+        .collect();
+    pkgs.sort();
+    Ok(pkgs)
+}
+
+/// Installs an official CLI tool (`Google.PlatformTools` or `Genymobile.scrcpy`) silently via WinGet on Windows.
+pub async fn install_tool_via_winget(package_id: &str) -> Result<String, String> {
+    let allowed = matches!(package_id, "Google.PlatformTools" | "Genymobile.scrcpy");
+    if !allowed {
+        return Err(format!("Unsupported package ID: {package_id}"));
+    }
+    #[cfg(windows)]
+    {
+        let out = silent_tokio_cmd("winget")
+            .args([
+                "install",
+                "--id",
+                package_id,
+                "-e",
+                "--silent",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+            ])
+            .output()
+            .await
+            .map_err(|e| format!("WinGet not available: {e}. Run manually: winget install {package_id}"))?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        reset_adb_backoff();
+        if out.status.success() || text.to_lowercase().contains("already installed") {
+            Ok(format!("{package_id} installed / verified via WinGet"))
+        } else {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(format!(
+                "WinGet returned error for {package_id}: {} {}",
+                text.lines().last().unwrap_or(""),
+                err
+            ))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Err(format!("Run on Windows 11: winget install {package_id}"))
+    }
 }
 
 pub async fn query_battery_pct(serial: &str) -> Option<u8> {

@@ -295,6 +295,8 @@ fn cancel_all_transfers(state: State<'_, AppState>) -> Vec<TransferItem> {
 fn start_scrcpy(
     device_id: String,
     preset: String,
+    start_app: Option<String>,
+    new_display: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<ScrcpyDeviceStatus, String> {
     let Some(dev) = state.engine.store.get(&device_id) else {
@@ -304,11 +306,99 @@ fn start_scrcpy(
         .adb_serial
         .clone()
         .unwrap_or_else(|| format!("{}:5555", dev.host));
+    state.engine.modules.scrcpy.start_for_device_ext(
+        &dev.id,
+        &serial,
+        &dev.name,
+        &preset,
+        start_app.as_deref(),
+        new_display.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+async fn connect_wifi_adb(
+    host: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let msg = linkpulse_core::adb::connect_wifi_adb(&host).await?;
+    let _ = state.engine.refresh_devices_with_force(true).await;
+    Ok(msg)
+}
+
+#[tauri::command]
+async fn list_phone_apps(
+    device_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let Some(dev) = state.engine.store.get(&device_id) else {
+        return Err("Pair and select a device first".to_string());
+    };
+    let serial = dev
+        .adb_serial
+        .unwrap_or_else(|| format!("{}:5555", dev.host));
+    linkpulse_core::adb::list_third_party_packages(&serial).await
+}
+
+#[tauri::command]
+async fn install_cli_tools(
+    install_adb: bool,
+    install_scrcpy: bool,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let mut notes = Vec::new();
+    if install_adb {
+        notes.push(linkpulse_core::adb::install_tool_via_winget("Google.PlatformTools").await?);
+    }
+    if install_scrcpy {
+        notes.push(linkpulse_core::adb::install_tool_via_winget("Genymobile.scrcpy").await?);
+    }
+    let _ = state.engine.inspect_environment().await;
+    Ok(notes.join(" • "))
+}
+
+#[tauri::command]
+fn get_remote_config(state: State<'_, AppState>) -> linkpulse_core::store::AppSettings {
+    state.engine.store.load_settings()
+}
+
+#[tauri::command]
+fn save_remote_config(
+    tunnel_url: Option<String>,
+    tunnel_enabled: bool,
+    state: State<'_, AppState>,
+) -> Result<linkpulse_core::store::AppSettings, String> {
     state
         .engine
-        .modules
-        .scrcpy
-        .start_for_device(&dev.id, &serial, &dev.name, &preset)
+        .store
+        .save_remote_config(tunnel_url, tunnel_enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ping_device_latency(
+    device_id: String,
+    state: State<'_, AppState>,
+) -> Result<u64, String> {
+    let Some(dev) = state.engine.store.get(&device_id) else {
+        return Err("No paired device".to_string());
+    };
+    let started = std::time::Instant::now();
+    let addr = format!("{}:{}", dev.host, dev.port);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        tokio::net::TcpStream::connect(&addr),
+    )
+    .await
+    .map_err(|_| "Ping timed out".to_string())?
+    .map_err(|e| format!("Unreachable: {e}"))?;
+    Ok(started.elapsed().as_millis() as u64)
+}
+
+#[tauri::command]
+fn get_remote_stats(state: State<'_, AppState>) -> serde_json::Value {
+    let (pkts, last_ms) = state.engine.modules.remote.stats();
+    serde_json::json!({ "packets_received": pkts, "last_event_ms": last_ms })
 }
 
 #[tauri::command]
@@ -468,6 +558,13 @@ pub fn run() {
             start_scrcpy,
             stop_scrcpy,
             get_scrcpy_status,
+            connect_wifi_adb,
+            list_phone_apps,
+            install_cli_tools,
+            get_remote_config,
+            save_remote_config,
+            ping_device_latency,
+            get_remote_stats,
             send_device_control,
             get_webcam_status,
             get_webcam_frame,

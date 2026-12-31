@@ -7,6 +7,7 @@ pub const DISCOVERY_UDP_PORT: u16 = 47777;
 pub const TRANSFER_HTTP_PORT: u16 = 47778;
 pub const ADB_REVERSE_PORT: u16 = 47779;
 pub const WEBCAM_TCP_PORT: u16 = 47780;
+pub const REMOTE_PORT: u16 = 47781;
 pub const DEFAULT_CHUNK_SIZE: usize = 1024 * 1024; // 1 MB — keeps RAM footprint tiny on 8 GB PCs
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -134,6 +135,10 @@ pub struct PairingPayload {
     pub pin: String,
     pub usb_port: u16,
     pub webcam_port: u16,
+    #[serde(default)]
+    pub remote_port: u16,
+    #[serde(default)]
+    pub tunnel_url: Option<String>,
     pub token: String,
 }
 
@@ -160,6 +165,10 @@ pub struct PairResponse {
     pub session_token: String,
     pub http_port: u16,
     pub webcam_port: u16,
+    #[serde(default)]
+    pub remote_port: u16,
+    #[serde(default)]
+    pub tunnel_url: Option<String>,
     pub message: Option<String>,
 }
 

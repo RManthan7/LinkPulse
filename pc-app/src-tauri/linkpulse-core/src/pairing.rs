@@ -1,6 +1,6 @@
 use crate::protocol::{
     now_ms, ConnectionMode, DeviceInfo, PairRequest, PairResponse, PairingPayload,
-    ADB_REVERSE_PORT, TRANSFER_HTTP_PORT, WEBCAM_TCP_PORT,
+    ADB_REVERSE_PORT, REMOTE_PORT, TRANSFER_HTTP_PORT, WEBCAM_TCP_PORT,
 };
 use crate::store::DeviceStore;
 use rand::Rng;
@@ -64,6 +64,12 @@ impl PairingManager {
     }
 
     pub fn build_qr_payload(&self, host: String) -> PairingPayload {
+        let settings = self.store.load_settings();
+        let tunnel_url = if settings.tunnel_enabled {
+            settings.tunnel_url
+        } else {
+            None
+        };
         let st = self.inner.lock().unwrap();
         let pin_fmt = if st.pin.len() == 6 {
             format!("{}-{}", &st.pin[..3], &st.pin[3..])
@@ -78,11 +84,19 @@ impl PairingManager {
             pin: pin_fmt,
             usb_port: ADB_REVERSE_PORT,
             webcam_port: WEBCAM_TCP_PORT,
+            remote_port: REMOTE_PORT,
+            tunnel_url,
             token: st.qr_nonce.clone(),
         }
     }
 
     pub fn handle_pair_request(&self, req: PairRequest, remote_ip: String) -> PairResponse {
+        let settings = self.store.load_settings();
+        let tunnel_url = if settings.tunnel_enabled {
+            settings.tunnel_url
+        } else {
+            None
+        };
         let normalized = req.pin.replace(['-', ' '], "");
         let mut st = self.inner.lock().unwrap();
         if normalized != st.pin {
@@ -92,6 +106,8 @@ impl PairingManager {
                 session_token: String::new(),
                 http_port: self.http_port,
                 webcam_port: WEBCAM_TCP_PORT,
+                remote_port: REMOTE_PORT,
+                tunnel_url: None,
                 message: Some("Invalid 6-digit pairing PIN".to_string()),
             };
         }
@@ -135,6 +151,8 @@ impl PairingManager {
             session_token: token,
             http_port: self.http_port,
             webcam_port: WEBCAM_TCP_PORT,
+            remote_port: REMOTE_PORT,
+            tunnel_url,
             message: Some("Paired successfully".to_string()),
         }
     }

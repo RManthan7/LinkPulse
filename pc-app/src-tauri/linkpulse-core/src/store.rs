@@ -16,6 +16,10 @@ pub struct DeviceStore {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppSettings {
     pub receive_dir: Option<String>,
+    #[serde(default)]
+    pub tunnel_url: Option<String>,
+    #[serde(default)]
+    pub tunnel_enabled: bool,
 }
 
 impl DeviceStore {
@@ -55,15 +59,29 @@ impl DeviceStore {
             .unwrap_or_default()
     }
 
-    pub fn save_receive_dir(&self, dir: &str) -> std::io::Result<()> {
-        let mut settings = self.load_settings();
-        settings.receive_dir = Some(dir.to_string());
+    fn write_settings(&self, settings: &AppSettings) -> std::io::Result<()> {
         if let Some(parent) = self.settings_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let json = serde_json::to_string_pretty(&settings)
+        let json = serde_json::to_string_pretty(settings)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         fs::write(&self.settings_path, json)
+    }
+
+    pub fn save_receive_dir(&self, dir: &str) -> std::io::Result<()> {
+        let mut settings = self.load_settings();
+        settings.receive_dir = Some(dir.to_string());
+        self.write_settings(&settings)
+    }
+
+    pub fn save_remote_config(&self, tunnel_url: Option<String>, tunnel_enabled: bool) -> std::io::Result<AppSettings> {
+        let mut settings = self.load_settings();
+        settings.tunnel_url = tunnel_url
+            .map(|u| u.trim().trim_end_matches('/').to_string())
+            .filter(|u| !u.is_empty());
+        settings.tunnel_enabled = tunnel_enabled;
+        self.write_settings(&settings)?;
+        Ok(settings)
     }
 
     pub fn list(&self) -> Vec<DeviceInfo> {

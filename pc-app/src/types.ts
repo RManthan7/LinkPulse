@@ -5,6 +5,7 @@ export type NavView =
   | 'mirror'
   | 'webcam'
   | 'remote'
+  | 'ai'
   | 'pairing';
 
 export type ConnectionMode = 'usb' | 'wifi' | 'hotspot' | 'bluetooth' | 'internet';
@@ -63,7 +64,22 @@ export interface PairingPayload {
   pin: string;
   usbPort: number;
   webcamPort: number;
+  remotePort: number;
+  tunnelUrl?: string | null;
   token: string;
+}
+
+export interface RemoteConfig {
+  receiveDir: string | null;
+  tunnelUrl: string | null;
+  tunnelEnabled: boolean;
+}
+
+export interface DiagnosticLog {
+  id: string;
+  time: string;
+  source: string;
+  message: string;
 }
 
 export interface EnvironmentTools {

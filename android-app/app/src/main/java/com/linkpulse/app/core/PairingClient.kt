@@ -25,6 +25,8 @@ object PairingClient {
             pin = obj.getString("pin"),
             usbPort = obj.optInt("usb_port", LinkPulseProtocol.ADB_REVERSE_PORT),
             webcamPort = obj.optInt("webcam_port", LinkPulseProtocol.WEBCAM_TCP_PORT),
+            remotePort = obj.optInt("remote_port", LinkPulseProtocol.REMOTE_PORT),
+            tunnelUrl = if (obj.isNull("tunnel_url")) null else obj.optString("tunnel_url").ifBlank { null },
             token = obj.optString("token", "")
         )
     }.getOrNull()
@@ -75,6 +77,8 @@ object PairingClient {
                     host = host,
                     httpPort = res.optInt("http_port", port),
                     webcamPort = res.optInt("webcam_port", LinkPulseProtocol.WEBCAM_TCP_PORT),
+                    remotePort = res.optInt("remote_port", LinkPulseProtocol.REMOTE_PORT),
+                    tunnelUrl = if (res.isNull("tunnel_url")) null else res.optString("tunnel_url").ifBlank { null },
                     sessionToken = res.optString("session_token"),
                     paired = true,
                     online = true

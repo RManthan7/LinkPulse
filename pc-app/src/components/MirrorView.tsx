@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  AppWindow,
   ArrowLeft,
   Camera,
   Cast,
+  Copy,
+  Download,
   Home,
   MonitorSmartphone,
   RotateCw,
@@ -12,8 +15,11 @@ import {
   Wifi,
 } from 'lucide-react';
 import {
+  connectWifiAdb,
   fetchScrcpyStatus,
+  installCliTools,
   isTauriRuntime,
+  listPhoneApps,
   sendDeviceControl,
   startScrcpySession,
   stopScrcpySession,
@@ -23,15 +29,37 @@ import type { DeviceInfo, EnvironmentTools } from '../types';
 interface MirrorViewProps {
   device: DeviceInfo | null;
   tools: EnvironmentTools | null;
+  latencyMs: number | null;
   onRefreshTools: () => void;
   onGoPair: () => void;
+  onLogError?: (source: string, message: string) => void;
 }
 
-export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefreshTools, onGoPair }) => {
+export const MirrorView: React.FC<MirrorViewProps> = ({
+  device,
+  tools,
+  latencyMs,
+  onRefreshTools,
+  onGoPair,
+  onLogError,
+}) => {
   const [running, setRunning] = useState(false);
   const [preset, setPreset] = useState<'eco' | 'balanced' | 'sharp'>('eco');
+  const [singleAppMode, setSingleAppMode] = useState(false);
+  const [newDisplay, setNewDisplay] = useState(true);
+  const [selectedPkg, setSelectedPkg] = useState('');
+  const [apps, setApps] = useState<string[]>([]);
+  const [wifiAddr, setWifiAddr] = useState('');
+  const [installing, setInstalling] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const [statusMsg, setStatusMsg] = useState('Idle — select a paired phone and start mirroring');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (device?.host && !device.adbSerial && !wifiAddr) {
+      setWifiAddr(`${device.host}:5555`);
+    }
+  }, [device?.host, device?.adbSerial]);
 
   const presets = {
     eco: { label: '720p • 30 fps (Low RAM)', args: '--max-size=720 --video-bit-rate=4M --max-fps=30' },
@@ -72,13 +100,16 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
         setRunning(res.running);
         setStatusMsg(res.message);
       } else {
-        const res = await startScrcpySession(device.id, preset);
+        const pkg = singleAppMode ? selectedPkg.trim() : undefined;
+        const res = await startScrcpySession(device.id, preset, pkg, singleAppMode && newDisplay);
         setRunning(res.running);
         setStatusMsg(res.message);
       }
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       setRunning(false);
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(msg);
+      onLogError?.('scrcpy', msg);
     }
   };
 
@@ -93,7 +124,71 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
       const msg = await sendDeviceControl(device.id, action);
       setStatusMsg(msg);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      onLogError?.('adb', msg);
+    }
+  };
+
+  const handleInstallWinget = async () => {
+    if (!isTauriRuntime()) return;
+    setInstalling(true);
+    setErrorMsg(null);
+    setStatusMsg('Installing missing tools silently via WinGet (may take 30–60s)...');
+    try {
+      const res = await installCliTools(!tools?.adbAvailable, !tools?.scrcpyAvailable);
+      setStatusMsg(res);
+      onRefreshTools();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      onLogError?.('winget', msg);
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const handleCopyInstallCmd = async () => {
+    const cmds = [
+      !tools?.adbAvailable ? 'winget install Google.PlatformTools' : null,
+      !tools?.scrcpyAvailable ? 'winget install Genymobile.scrcpy' : null,
+    ].filter(Boolean);
+    const line = cmds.join(' && ') || 'winget install Google.PlatformTools && winget install Genymobile.scrcpy';
+    try {
+      await navigator.clipboard.writeText(line);
+      setCopiedCmd(true);
+      setTimeout(() => setCopiedCmd(false), 1500);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const handleConnectWifi = async () => {
+    if (!isTauriRuntime()) return;
+    setErrorMsg(null);
+    setStatusMsg(`Connecting Wi-Fi ADB to ${wifiAddr || 'phone'}...`);
+    try {
+      const msg = await connectWifiAdb(wifiAddr);
+      setStatusMsg(msg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      onLogError?.('wifi-adb', msg);
+    }
+  };
+
+  const handleLoadApps = async () => {
+    if (!device || !isTauriRuntime()) return;
+    setErrorMsg(null);
+    try {
+      const list = await listPhoneApps(device.id);
+      setApps(list);
+      if (list.length > 0 && !selectedPkg) setSelectedPkg(list[0]);
+      setStatusMsg(`Loaded ${list.length} user app package(s) from ${device.name}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      onLogError?.('scrcpy-apps', msg);
     }
   };
 
@@ -107,6 +202,7 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
   ];
 
   const isWifiDevice = device && !device.adbSerial;
+  const highLatency = latencyMs !== null && latencyMs > 80;
 
   return (
     <section className="flex flex-col gap-5">
@@ -114,7 +210,7 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
         <div>
           <h1 className="font-headline text-2xl font-semibold tracking-tight">App Mirror &amp; Control</h1>
           <p className="text-sm text-dark-on-surface-variant">
-            Real Scrcpy screen mirroring &amp; ADB controls tuned for Intel i3-2130 / 8 GB RAM
+            Scrcpy mirroring, Single-App Window Mode &amp; Wi-Fi ADB tuned for Intel i3-2130 / 8 GB RAM
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -123,7 +219,7 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
             onClick={onRefreshTools}
             className="px-3 py-2 rounded-lg bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary text-xs font-medium text-dark-on-surface transition-colors"
           >
-            Check / Auto-Setup Paths
+            Check Paths
           </button>
           <button
             type="button"
@@ -135,33 +231,45 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
                 : 'bg-dark-primary text-dark-on-primary hover:bg-dark-accent'
             }`}
           >
-            {running ? 'Stop Mirror' : 'Launch Scrcpy'}
+            {running ? 'Stop Mirror' : singleAppMode && selectedPkg ? 'Launch App Window' : 'Launch Scrcpy'}
           </button>
         </div>
       </div>
 
-      {/* Tool status / auto-setup banner */}
+      {/* Tool status / One-click WinGet Installer banner */}
       {tools && (!tools.scrcpyAvailable || !tools.adbAvailable) ? (
         <div className="rounded-xl bg-status-warning/10 border border-status-warning/40 p-4 text-xs text-status-warning flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1 min-w-0 flex-1">
+          <div className="space-y-1.5 min-w-0 flex-1">
             <p className="font-semibold flex items-center gap-1.5">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>Missing Windows CLI tools (checked PATH, WinGet, Android SDK &amp; Scoop)</span>
             </p>
             {!tools.adbAvailable && (
-              <p className="font-mono">• adb not found — run: winget install Google.PlatformTools</p>
+              <p className="font-mono">• adb not found — winget install Google.PlatformTools</p>
             )}
             {!tools.scrcpyAvailable && (
-              <p className="font-mono">• scrcpy not found — run: winget install Genymobile.scrcpy</p>
+              <p className="font-mono">• scrcpy not found — winget install Genymobile.scrcpy</p>
             )}
           </div>
-          <button
-            type="button"
-            onClick={onRefreshTools}
-            className="px-3 py-1.5 rounded-lg bg-status-warning/20 border border-status-warning/50 hover:bg-status-warning/30 text-xs font-semibold shrink-0"
-          >
-            Re-scan Paths
-          </button>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleCopyInstallCmd}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dark-surface-container-low border border-status-warning/40 text-xs font-medium"
+            >
+              <Copy className="w-3.5 h-3.5 shrink-0" />
+              <span>{copiedCmd ? 'Copied!' : 'Copy Command'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={installing}
+              onClick={handleInstallWinget}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dark-primary text-dark-on-primary text-xs font-semibold disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>{installing ? 'Installing...' : 'Install via WinGet'}</span>
+            </button>
+          </div>
         </div>
       ) : (
         tools && (
@@ -172,16 +280,49 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
         )
       )}
 
-      {/* Clear one-line Wi-Fi ADB helper guide */}
-      {(isWifiDevice || (errorMsg && errorMsg.toLowerCase().includes('adb'))) && (
-        <div className="rounded-xl bg-dark-surface-container-low border border-dark-primary/40 px-4 py-2.5 text-xs text-dark-on-surface flex items-center gap-2.5">
-          <Wifi className="w-4 h-4 text-dark-primary shrink-0" />
-          <span className="font-mono break-words">
-            Wi-Fi ADB tip: Enable Wireless Debugging or plug in USB once and run{' '}
-            <span className="text-dark-primary font-semibold">adb tcpip 5555</span>
+      {/* Latency Optimizer suggestion */}
+      {highLatency && preset !== 'eco' && (
+        <div className="rounded-xl bg-dark-primary/10 border border-dark-primary/40 px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono text-dark-primary">
+            LinkPulse AI Optimizer: High latency ({latencyMs} ms) — switch to 720p • 30 fps for smoother control.
           </span>
+          <button
+            type="button"
+            onClick={() => setPreset('eco')}
+            className="px-3 py-1 rounded bg-dark-primary text-dark-on-primary text-[11px] font-semibold"
+          >
+            Apply 720p 30fps
+          </button>
         </div>
       )}
+
+      {/* Wi-Fi ADB Auto-Connect Helper */}
+      <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-3.5 flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-2 text-xs text-dark-primary font-semibold shrink-0">
+          <Wifi className="w-4 h-4 shrink-0" />
+          <span>Wi-Fi ADB Connect</span>
+        </div>
+        <input
+          type="text"
+          value={wifiAddr}
+          onChange={(e) => setWifiAddr(e.target.value)}
+          placeholder="192.168.1.12:5555"
+          className="flex-1 min-w-[160px] rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant px-3 py-1.5 font-mono text-xs text-dark-on-surface outline-none focus:border-dark-primary"
+        />
+        <button
+          type="button"
+          onClick={handleConnectWifi}
+          className="px-3 py-1.5 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary text-xs font-medium text-dark-on-surface"
+        >
+          Connect
+        </button>
+        {(isWifiDevice || (errorMsg && errorMsg.toLowerCase().includes('adb'))) && (
+          <p className="w-full font-mono text-[11px] text-dark-on-surface-variant">
+            Tip: Enable <span className="text-dark-on-surface">Wireless Debugging</span> on your phone, or plug in USB once and run{' '}
+            <span className="text-dark-primary">adb tcpip 5555</span>.
+          </p>
+        )}
+      </div>
 
       {!device ? (
         <div className="rounded-2xl bg-dark-surface-container-low border border-dashed border-dark-outline-variant p-12 flex flex-col items-center gap-3 text-center">
@@ -206,17 +347,25 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
           >
             {running ? (
               <Cast className="w-12 h-12 text-dark-primary" />
+            ) : singleAppMode ? (
+              <AppWindow className="w-12 h-12 text-dark-primary/70" />
             ) : (
               <MonitorSmartphone className="w-12 h-12 text-dark-on-surface-variant/40" />
             )}
             <span className="text-base font-medium text-dark-on-surface">
-              {running ? `${device.name} mirroring in Scrcpy window` : `${device.name} Mirror Ready`}
+              {running
+                ? `${device.name} mirroring in Scrcpy window`
+                : singleAppMode
+                  ? 'Single-App Window Mode Ready'
+                  : `${device.name} Mirror Ready`}
             </span>
             <span className="font-mono text-[11px] text-dark-on-surface-variant px-3">
               Target: {device.adbSerial ?? `${device.host}:5555`}
             </span>
             <span className="font-mono text-[11px] text-dark-primary/90 px-3">
               {presets[preset].args}
+              {singleAppMode && selectedPkg ? ` --start-app=${selectedPkg}` : ''}
+              {singleAppMode && newDisplay ? ' --new-display=1080x2400' : ''}
             </span>
           </div>
 
@@ -241,13 +390,71 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
               </div>
             </div>
 
+            {/* Single-App Window Mode */}
+            <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-dark-on-surface cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={singleAppMode}
+                    onChange={(e) => setSingleAppMode(e.target.checked)}
+                    className="accent-cyan-400"
+                  />
+                  <span>Single-App Window Mode (--start-app)</span>
+                </label>
+                {singleAppMode && (
+                  <button
+                    type="button"
+                    onClick={handleLoadApps}
+                    className="px-2.5 py-1 rounded bg-dark-surface-container-high border border-dark-outline-variant text-[11px] font-medium hover:border-dark-primary"
+                  >
+                    Load Apps
+                  </button>
+                )}
+              </div>
+              {singleAppMode && (
+                <div className="space-y-2 pt-1">
+                  {apps.length > 0 ? (
+                    <select
+                      value={selectedPkg}
+                      onChange={(e) => setSelectedPkg(e.target.value)}
+                      className="w-full rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant px-2.5 py-1.5 font-mono text-xs text-dark-on-surface"
+                    >
+                      {apps.map((pkg) => (
+                        <option key={pkg} value={pkg}>
+                          {pkg}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={selectedPkg}
+                      onChange={(e) => setSelectedPkg(e.target.value)}
+                      placeholder="e.g. com.whatsapp or com.google.android.youtube"
+                      className="w-full rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant px-2.5 py-1.5 font-mono text-xs text-dark-on-surface outline-none focus:border-dark-primary"
+                    />
+                  )}
+                  <label className="inline-flex items-center gap-2 text-[11px] text-dark-on-surface-variant cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newDisplay}
+                      onChange={(e) => setNewDisplay(e.target.checked)}
+                      className="accent-cyan-400"
+                    />
+                    <span>Open in virtual display (--new-display=1080x2400)</span>
+                  </label>
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               {controlButtons.map(({ label, Icon, action }) => (
                 <button
                   key={label}
                   type="button"
                   onClick={() => handleControl(action)}
-                  className="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex items-center gap-2.5 text-sm font-medium transition-colors min-w-0"
+                  className="p-3.5 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex items-center gap-2.5 text-sm font-medium transition-colors min-w-0"
                 >
                   <Icon className="w-4 h-4 text-dark-primary shrink-0" />
                   <span className="truncate">{label}</span>

@@ -12,12 +12,12 @@ use adb::check_tool_version;
 use discovery::DiscoveryService;
 use modules::ModuleRegistry;
 use pairing::{detect_local_ip, PairingManager};
-use protocol::{EnvironmentTools, PairingPayload, TRANSFER_HTTP_PORT, WEBCAM_TCP_PORT};
+use protocol::{EnvironmentTools, PairingPayload, REMOTE_PORT, TRANSFER_HTTP_PORT, WEBCAM_TCP_PORT};
 use std::path::PathBuf;
 use store::DeviceStore;
 use transfer::{start_http_server, HttpServerState, TransferQueue};
 
-/// Unified Phase 1-3 engine owned by the Tauri desktop shell (never seeded with mock devices).
+/// Unified Phase 1-4 engine owned by the Tauri desktop shell (never seeded with mock devices).
 #[derive(Clone)]
 pub struct LinkPulseEngine {
     pub pc_name: String,
@@ -62,6 +62,7 @@ impl LinkPulseEngine {
     pub async fn start_background_services(&self, http_port: u16) -> std::io::Result<u16> {
         let _ = self.discovery.spawn();
         let _ = self.modules.webcam.spawn_listener(WEBCAM_TCP_PORT);
+        self.modules.remote.spawn_listeners(REMOTE_PORT, self.pairing.clone());
         let state = HttpServerState {
             pc_name: self.pc_name.clone(),
             pairing: self.pairing.clone(),
@@ -339,5 +340,59 @@ mod tests {
         s.read_to_string(&mut resp).await.unwrap();
         assert!(resp.contains("\"complete\":true"));
         assert_eq!(fs::read_to_string(tmp.path().join("chunked.txt")).unwrap(), "Hello World");
+    }
+
+    #[test]
+    fn remote_binary_packet_auth_and_ping() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = DeviceStore::new(tmp.path().join("devices.json"));
+        let pm = PairingManager::new("PC", TRANSFER_HTTP_PORT, store);
+        let payload = pm.build_qr_payload("127.0.0.1".into());
+        let remote = modules::remote::PcRemoteModule::new();
+
+        // Build OP_PING packet with valid token
+        let mut pkt = vec![payload.token.len() as u8];
+        pkt.extend_from_slice(payload.token.as_bytes());
+        pkt.push(modules::remote::OP_PING);
+        let ts: u64 = 123_456_789;
+        pkt.extend_from_slice(&ts.to_le_bytes());
+
+        let reply = remote.handle_binary_packet(&pkt, &pm).expect("valid token ping reply");
+        assert_eq!(reply[0], modules::remote::OP_PING);
+        assert_eq!(u64::from_le_bytes(reply[1..9].try_into().unwrap()), ts);
+
+        // Bad token must be rejected silently
+        let mut bad = vec![3u8];
+        bad.extend_from_slice(b"bad");
+        bad.push(modules::remote::OP_PING);
+        bad.extend_from_slice(&ts.to_le_bytes());
+        assert!(remote.handle_binary_packet(&bad, &pm).is_none());
+    }
+
+    #[test]
+    fn scrcpy_single_app_window_flags() {
+        let args = ScrcpyMirrorModule::build_command_args_ext(
+            "SER1",
+            "eco",
+            "Phone",
+            Some("com.whatsapp"),
+            true,
+        );
+        assert!(args.contains(&"--start-app=com.whatsapp".to_string()));
+        assert!(args.contains(&"--new-display=1080x2400".to_string()));
+    }
+
+    #[test]
+    fn store_persists_remote_tunnel_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = DeviceStore::new(tmp.path().join("devices.json"));
+        let saved = store
+            .save_remote_config(Some("https://pc.tailnet.ts.net/".into()), true)
+            .unwrap();
+        assert_eq!(saved.tunnel_url.as_deref(), Some("https://pc.tailnet.ts.net"));
+        assert!(saved.tunnel_enabled);
+        let loaded = store.load_settings();
+        assert_eq!(loaded.tunnel_url.as_deref(), Some("https://pc.tailnet.ts.net"));
+        assert!(loaded.tunnel_enabled);
     }
 }
