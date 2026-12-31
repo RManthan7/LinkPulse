@@ -29,14 +29,14 @@ fn parse_category(category: Option<&str>) -> Option<FileCategory> {
 }
 
 #[tauri::command]
-async fn get_devices(state: State<'_, AppState>) -> Result<Vec<DeviceInfo>, String> {
-    Ok(state.engine.refresh_devices().await)
+async fn get_devices(force: Option<bool>, state: State<'_, AppState>) -> Result<Vec<DeviceInfo>, String> {
+    Ok(state.engine.refresh_devices_with_force(force.unwrap_or(false)).await)
 }
 
 #[tauri::command]
-async fn scan_available_devices(state: State<'_, AppState>) -> Result<Vec<DeviceInfo>, String> {
+async fn scan_available_devices(force: Option<bool>, state: State<'_, AppState>) -> Result<Vec<DeviceInfo>, String> {
     let mut found = state.engine.discovery.discovered_devices();
-    let usb = scan_usb_device_infos().await;
+    let usb = linkpulse_core::adb::scan_usb_device_infos_with_force(force.unwrap_or(false)).await;
     for d in usb {
         if !found.iter().any(|x| x.id == d.id) {
             found.push(d);
@@ -109,7 +109,7 @@ async fn choose_save_folder(state: State<'_, AppState>) -> Result<Option<String>
             "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Choose where LinkPulse saves received phone files'; $f.SelectedPath = '{}'; if ($f.ShowDialog() -eq 'OK') {{ Write-Output $f.SelectedPath }}",
             current.replace('\'', "''")
         );
-        let out = tokio::process::Command::new("powershell")
+        let out = linkpulse_core::adb::silent_tokio_cmd("powershell")
             .args(["-NoProfile", "-STA", "-Command", &script])
             .output()
             .await
@@ -144,7 +144,7 @@ async fn pick_and_upload_files(
     #[cfg(windows)]
     {
         let script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Multiselect = $true; $f.Title = 'Select files to send to phone'; if ($f.ShowDialog() -eq 'OK') { $f.FileNames | ForEach-Object { Write-Output $_ } }";
-        let out = tokio::process::Command::new("powershell")
+        let out = linkpulse_core::adb::silent_tokio_cmd("powershell")
             .args(["-NoProfile", "-STA", "-Command", script])
             .output()
             .await

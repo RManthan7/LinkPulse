@@ -1,7 +1,7 @@
 use super::FeatureModule;
 use crate::protocol::{ModuleStatus, ScrcpyDeviceStatus};
 use std::collections::HashMap;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 
 /// Phase 2 real Scrcpy mirroring & control manager supporting multiple phones simultaneously.
@@ -58,7 +58,7 @@ impl ScrcpyMirrorModule {
 
         let scrcpy_bin = crate::adb::resolve_tool_path("scrcpy");
         let args = Self::build_command_args(serial, preset, device_name);
-        let child = Command::new(&scrcpy_bin)
+        let child = crate::adb::silent_std_cmd(&scrcpy_bin)
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

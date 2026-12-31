@@ -3,7 +3,43 @@ use crate::protocol::{
     now_ms, ConnectionMode, DeviceInfo, ADB_REVERSE_PORT, TRANSFER_HTTP_PORT, WEBCAM_TCP_PORT,
 };
 use std::path::{Path, PathBuf};
-use tokio::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+#[cfg(windows)]
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Creates a `tokio::process::Command` with `CREATE_NO_WINDOW` on Windows so no CMD window flashes.
+pub fn silent_tokio_cmd(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut cmd = tokio::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Creates a `std::process::Command` with `CREATE_NO_WINDOW` on Windows so no CMD window flashes.
+pub fn silent_std_cmd(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+// Back off automatic ADB scans for 15 seconds when adb is missing or failing.
+static ADB_NEXT_ALLOWED_MS: AtomicU64 = AtomicU64::new(0);
+static ADB_BACKOFF_ACTIVE: AtomicBool = AtomicBool::new(false);
+const ADB_BACKOFF_MS: u64 = 15_000;
+
+pub fn reset_adb_backoff() {
+    ADB_NEXT_ALLOWED_MS.store(0, Ordering::Relaxed);
+    ADB_BACKOFF_ACTIVE.store(false, Ordering::Relaxed);
+}
 
 #[derive(Debug, Clone)]
 pub struct AdbDevice {
@@ -147,7 +183,7 @@ pub fn parse_df_storage(output: &str) -> Option<(u64, u64)> {
 }
 
 pub async fn check_tool_version(tool_path: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(tool_path).args(args).output().await.ok()?;
+    let out = silent_tokio_cmd(tool_path).args(args).output().await.ok()?;
     if !out.status.success() {
         return None;
     }
@@ -156,14 +192,30 @@ pub async fn check_tool_version(tool_path: &str, args: &[&str]) -> Option<String
 }
 
 pub async fn list_adb_devices() -> Vec<AdbDevice> {
+    list_adb_devices_with_force(false).await
+}
+
+pub async fn list_adb_devices_with_force(force: bool) -> Vec<AdbDevice> {
+    let now = now_ms();
+    if !force && ADB_BACKOFF_ACTIVE.load(Ordering::Relaxed) && now < ADB_NEXT_ALLOWED_MS.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+
     let adb = resolve_tool_path("adb");
-    let output = Command::new(&adb).args(["devices", "-l"]).output().await;
+    let output = silent_tokio_cmd(&adb).args(["devices", "-l"]).output().await;
     match output {
         Ok(out) if out.status.success() => {
+            ADB_BACKOFF_ACTIVE.store(false, Ordering::Relaxed);
+            ADB_NEXT_ALLOWED_MS.store(0, Ordering::Relaxed);
             let stdout = String::from_utf8_lossy(&out.stdout);
             parse_adb_devices(&stdout)
         }
-        _ => Vec::new(),
+        _ => {
+            // Avoid hammering missing/broken adb and stealing focus
+            ADB_BACKOFF_ACTIVE.store(true, Ordering::Relaxed);
+            ADB_NEXT_ALLOWED_MS.store(now + ADB_BACKOFF_MS, Ordering::Relaxed);
+            Vec::new()
+        }
     }
 }
 
@@ -175,7 +227,7 @@ pub async fn setup_usb_tunnels(serial: &str) -> Result<(), String> {
         ("reverse", ADB_REVERSE_PORT, TRANSFER_HTTP_PORT),
         ("reverse", WEBCAM_TCP_PORT, WEBCAM_TCP_PORT),
     ] {
-        let out = Command::new(&adb)
+        let out = silent_tokio_cmd(&adb)
             .args([
                 "-s",
                 serial,
@@ -197,7 +249,7 @@ pub async fn setup_usb_tunnels(serial: &str) -> Result<(), String> {
 
 pub async fn query_battery_pct(serial: &str) -> Option<u8> {
     let adb = resolve_tool_path("adb");
-    let out = Command::new(&adb)
+    let out = silent_tokio_cmd(&adb)
         .args(["-s", serial, "shell", "dumpsys", "battery"])
         .output()
         .await
@@ -213,7 +265,7 @@ pub async fn query_battery_pct(serial: &str) -> Option<u8> {
 
 pub async fn query_storage_bytes(serial: &str) -> Option<(u64, u64)> {
     let adb = resolve_tool_path("adb");
-    let out = Command::new(&adb)
+    let out = silent_tokio_cmd(&adb)
         .args(["-s", serial, "shell", "df", "-k", "/storage/emulated/0"])
         .output()
         .await
@@ -223,8 +275,12 @@ pub async fn query_storage_bytes(serial: &str) -> Option<(u64, u64)> {
 }
 
 pub async fn scan_usb_device_infos() -> Vec<DeviceInfo> {
+    scan_usb_device_infos_with_force(false).await
+}
+
+pub async fn scan_usb_device_infos_with_force(force: bool) -> Vec<DeviceInfo> {
     let mut infos = Vec::new();
-    for dev in list_adb_devices().await {
+    for dev in list_adb_devices_with_force(force).await {
         if dev.state != "device" {
             continue;
         }
@@ -265,7 +321,7 @@ pub async fn send_control_action(serial: &str, action: &str, receive_dir: Option
     };
 
     if let Some(code) = keycode {
-        let out = Command::new(&adb)
+        let out = silent_tokio_cmd(&adb)
             .args(["-s", serial, "shell", "input", "keyevent", code])
             .output()
             .await
@@ -278,19 +334,19 @@ pub async fn send_control_action(serial: &str, action: &str, receive_dir: Option
 
     match action.to_lowercase().as_str() {
         "rotate" => {
-            let _ = Command::new(&adb)
+            let _ = silent_tokio_cmd(&adb)
                 .args(["-s", serial, "shell", "settings", "put", "system", "accelerometer_rotation", "0"])
                 .output()
                 .await
                 .map_err(|e| format!("adb not found ({adb}): {e}"))?;
-            let get = Command::new(&adb)
+            let get = silent_tokio_cmd(&adb)
                 .args(["-s", serial, "shell", "settings", "get", "system", "user_rotation"])
                 .output()
                 .await
                 .map_err(|e| format!("adb failed: {e}"))?;
             let current: u8 = String::from_utf8_lossy(&get.stdout).trim().parse().unwrap_or(0);
             let next = (current + 1) % 4;
-            Command::new(&adb)
+            silent_tokio_cmd(&adb)
                 .args(["-s", serial, "shell", "settings", "put", "system", "user_rotation", &next.to_string()])
                 .output()
                 .await
@@ -302,7 +358,7 @@ pub async fn send_control_action(serial: &str, action: &str, receive_dir: Option
             let _ = std::fs::create_dir_all(&dir);
             let filename = format!("LinkPulse_Screenshot_{}.png", now_ms());
             let target = dir.join(&filename);
-            let out = Command::new(&adb)
+            let out = silent_tokio_cmd(&adb)
                 .args(["-s", serial, "exec-out", "screencap", "-p"])
                 .output()
                 .await

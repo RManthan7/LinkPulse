@@ -98,12 +98,12 @@ export function useLinkPulseStore() {
     return t;
   }, []);
 
-  const refreshDevices = useCallback(async () => {
+  const refreshDevices = useCallback(async (force = false) => {
     if (!isTauriRuntime()) return;
     try {
       const [paired, available] = await Promise.all([
-        fetchPairedDevices(),
-        scanAvailableDevices(),
+        fetchPairedDevices(force),
+        scanAvailableDevices(force),
       ]);
       setDevices(paired);
       setDiscoveredDevices(available.filter((cand) => !paired.some((p) => p.id === cand.id)));
@@ -117,7 +117,7 @@ export function useLinkPulseStore() {
   }, []);
 
   useEffect(() => {
-    refreshDevices();
+    refreshDevices(false);
     refreshTools();
     getSaveFolder()
       .then((d) => {
@@ -131,13 +131,20 @@ export function useLinkPulseStore() {
       .catch(() => {});
 
     if (!isTauriRuntime()) return;
-    const timer = window.setInterval(() => {
-      refreshDevices();
+    // Fast transfer queue poll (pure in-memory state, zero subprocesses)
+    const queueTimer = window.setInterval(() => {
       fetchHostTransfers()
         .then((tx) => setQueue(tx))
         .catch(() => {});
-    }, 2000);
-    return () => window.clearInterval(timer);
+    }, 1500);
+    // Slow device/ADB poll (12s interval + 15s Rust backoff when adb is missing/failing)
+    const deviceTimer = window.setInterval(() => {
+      refreshDevices(false);
+    }, 12_000);
+    return () => {
+      window.clearInterval(queueTimer);
+      window.clearInterval(deviceTimer);
+    };
   }, [refreshDevices, refreshTools]);
 
   // Fetch REAL category counts/sizes from paired phone (fixes 0 • 0 B on Devices cards!)

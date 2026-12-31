@@ -57,7 +57,7 @@ export const App: React.FC = () => {
               realCounts={store.realCounts}
               onJump={store.jumpTo}
               onUnpair={store.unpairDevice}
-              onRefresh={store.refreshDevices}
+              onRefresh={() => store.refreshDevices(true)}
             />
           )}
 
@@ -123,7 +123,7 @@ export const App: React.FC = () => {
               onRegeneratePin={store.regeneratePin}
               onConnectUsb={store.connectUsb}
               onUnpair={store.unpairDevice}
-              onRefresh={store.refreshDevices}
+              onRefresh={() => store.refreshDevices(true)}
             />
           )}
         </main>

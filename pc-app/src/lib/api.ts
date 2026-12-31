@@ -88,15 +88,15 @@ function mapPairing(raw: RawPairingPayload): PairingPayload {
   };
 }
 
-export async function fetchPairedDevices(): Promise<DeviceInfo[]> {
+export async function fetchPairedDevices(force = false): Promise<DeviceInfo[]> {
   if (!isTauriRuntime()) return [];
-  const raw = await tauriInvoke<RawDeviceInfo[]>('get_devices');
+  const raw = await tauriInvoke<RawDeviceInfo[]>('get_devices', { force });
   return raw.map(mapDevice);
 }
 
-export async function scanAvailableDevices(): Promise<DeviceInfo[]> {
+export async function scanAvailableDevices(force = false): Promise<DeviceInfo[]> {
   if (!isTauriRuntime()) return [];
-  const raw = await tauriInvoke<RawDeviceInfo[]>('scan_available_devices');
+  const raw = await tauriInvoke<RawDeviceInfo[]>('scan_available_devices', { force });
   return raw.map(mapDevice);
 }
 

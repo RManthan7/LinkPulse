@@ -8,7 +8,7 @@ pub mod remote_client;
 pub mod store;
 pub mod transfer;
 
-use adb::{check_tool_version, scan_usb_device_infos};
+use adb::check_tool_version;
 use discovery::DiscoveryService;
 use modules::ModuleRegistry;
 use pairing::{detect_local_ip, PairingManager};
@@ -72,11 +72,15 @@ impl LinkPulseEngine {
     }
 
     pub async fn refresh_devices(&self) -> Vec<protocol::DeviceInfo> {
+        self.refresh_devices_with_force(false).await
+    }
+
+    pub async fn refresh_devices_with_force(&self, force_usb_scan: bool) -> Vec<protocol::DeviceInfo> {
         let now = protocol::now_ms();
         self.store.mark_all_offline_older_than(now.saturating_sub(25_000));
 
         let discovered = self.discovery.discovered_devices();
-        let usb = scan_usb_device_infos().await;
+        let usb = adb::scan_usb_device_infos_with_force(force_usb_scan).await;
         for live in discovered.into_iter().chain(usb.into_iter()) {
             if let Some(mut saved) = self.store.get(&live.id) {
                 saved.host = live.host;
@@ -102,6 +106,7 @@ impl LinkPulseEngine {
     }
 
     pub async fn inspect_environment(&self) -> EnvironmentTools {
+        adb::reset_adb_backoff();
         let adb_bin = adb::resolve_tool_path("adb");
         let scrcpy_bin = adb::resolve_tool_path("scrcpy");
         let adb_ver = check_tool_version(&adb_bin, &["version"]).await;
