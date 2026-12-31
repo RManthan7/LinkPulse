@@ -1,4 +1,17 @@
 import React, { useState } from 'react';
+import {
+  Cpu,
+  EyeOff,
+  FileText,
+  Film,
+  Image,
+  Music,
+  QrCode,
+  RefreshCw,
+  Smartphone,
+  Usb,
+  Wifi,
+} from 'lucide-react';
 import { formatBytes } from '../lib/format';
 import { MODE_LABELS, type DeviceInfo, type FileCategory, type NavView } from '../types';
 
@@ -40,14 +53,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
         <div className="rounded-2xl bg-dark-surface-container-low border border-dashed border-dark-outline-variant p-10 flex flex-col items-center text-center gap-4">
           <div className="w-14 h-14 rounded-2xl bg-dark-surface-container-high border border-dark-outline-variant flex items-center justify-center">
-            <span className="material-symbols-outlined text-3xl text-dark-primary">phonelink_off</span>
+            <Smartphone className="w-7 h-7 text-dark-primary" />
           </div>
           <div className="max-w-md space-y-1.5">
             <h2 className="font-headline text-lg font-semibold text-dark-on-surface">
               No phone connected — Scan QR or plug in USB to pair
             </h2>
             <p className="text-sm text-dark-on-surface-variant leading-relaxed">
-              Devices appear here only after a real handshake via QR code, 6-digit PIN, Wi-Fi mDNS, or USB ADB. Zero mock devices are loaded.
+              Devices appear here only after a real handshake via QR code, 6-digit PIN, Wi-Fi mDNS, or USB ADB.
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-3 pt-1">
@@ -56,7 +69,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               onClick={() => onJump('pairing')}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-dark-primary hover:bg-dark-accent text-dark-on-primary text-sm font-semibold transition-colors"
             >
-              <span className="material-symbols-outlined text-base">qr_code_2</span>
+              <QrCode className="w-4 h-4 shrink-0" />
               <span>Easy Pairing</span>
             </button>
             <button
@@ -64,32 +77,32 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               onClick={onRefresh}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary/60 text-sm font-medium transition-colors"
             >
-              <span className="material-symbols-outlined text-base">refresh</span>
+              <RefreshCw className="w-4 h-4 shrink-0" />
               <span>Scan USB / LAN</span>
             </button>
           </div>
         </div>
 
         <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="flex items-center gap-3">
-            <span className="material-symbols-outlined text-status-connected text-xl">wifi_tethering</span>
-            <div>
-              <p className="text-sm font-medium">Local Discovery</p>
-              <p className="text-xs text-dark-on-surface-variant font-mono">mDNS + UDP :47777</p>
+          <div className="flex items-center gap-3 min-w-0">
+            <Wifi className="w-5 h-5 text-status-connected shrink-0" />
+            <div className="min-w-0">
+              <p className="text-sm font-medium truncate">Local Discovery</p>
+              <p className="text-xs text-dark-on-surface-variant font-mono truncate">mDNS + UDP :47777</p>
             </div>
           </div>
-          <div className="flex items-center gap-3 sm:border-l sm:border-dark-outline-variant sm:pl-4">
-            <span className="material-symbols-outlined text-dark-primary text-xl">usb</span>
-            <div>
-              <p className="text-sm font-medium">USB ADB Bridge</p>
-              <p className="text-xs text-dark-on-surface-variant font-mono">Ports :47778 / :47779 / :47780</p>
+          <div className="flex items-center gap-3 sm:border-l sm:border-dark-outline-variant sm:pl-4 min-w-0">
+            <Usb className="w-5 h-5 text-dark-primary shrink-0" />
+            <div className="min-w-0">
+              <p className="text-sm font-medium truncate">USB ADB Bridge</p>
+              <p className="text-xs text-dark-on-surface-variant font-mono truncate">Ports :47778 / :47779 / :47780</p>
             </div>
           </div>
-          <div className="flex items-center gap-3 sm:border-l sm:border-dark-outline-variant sm:pl-4">
-            <span className="material-symbols-outlined text-dark-primary text-xl">memory</span>
-            <div>
-              <p className="text-sm font-medium">Low-RAM Streaming</p>
-              <p className="text-xs text-dark-on-surface-variant font-mono">1 MB chunks • i3-2130 tuned</p>
+          <div className="flex items-center gap-3 sm:border-l sm:border-dark-outline-variant sm:pl-4 min-w-0">
+            <Cpu className="w-5 h-5 text-dark-primary shrink-0" />
+            <div className="min-w-0">
+              <p className="text-sm font-medium truncate">Low-RAM Streaming</p>
+              <p className="text-xs text-dark-on-surface-variant font-mono truncate">1 MB chunks • Tray ready</p>
             </div>
           </div>
         </div>
@@ -107,38 +120,38 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   const cards: Array<{
     key: FileCategory;
     title: string;
-    icon: string;
+    Icon: React.ComponentType<{ className?: string }>;
     subtitle: string;
     hiddenOnly?: boolean;
   }> = [
     {
       key: 'photos',
       title: 'Photos',
-      icon: 'photo_library',
+      Icon: Image,
       subtitle: `${realCounts.photos.count} • ${formatBytes(realCounts.photos.bytes)}`,
     },
     {
       key: 'videos',
       title: 'Videos',
-      icon: 'movie',
+      Icon: Film,
       subtitle: `${realCounts.videos.count} • ${formatBytes(realCounts.videos.bytes)}`,
     },
     {
       key: 'audio',
       title: 'Audio',
-      icon: 'music_note',
+      Icon: Music,
       subtitle: `${realCounts.audio.count} • ${formatBytes(realCounts.audio.bytes)}`,
     },
     {
       key: 'documents',
       title: 'Documents',
-      icon: 'description',
+      Icon: FileText,
       subtitle: `${realCounts.documents.count} • ${formatBytes(realCounts.documents.bytes)}`,
     },
     {
       key: 'hidden',
       title: 'Hidden .files',
-      icon: 'visibility_off',
+      Icon: EyeOff,
       subtitle: `${realCounts.hidden.count} • ${formatBytes(realCounts.hidden.bytes)}`,
       hiddenOnly: true,
     },
@@ -147,13 +160,13 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   return (
     <section className="flex flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
+        <div className="space-y-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 id="dev-title" className="font-headline text-2xl font-semibold tracking-tight">
               {device.name}
             </h1>
             <span
-              className={`text-[11px] font-mono uppercase px-2 py-0.5 rounded-full border ${
+              className={`text-[11px] font-mono uppercase px-2 py-0.5 rounded-full border shrink-0 ${
                 device.online
                   ? 'bg-status-connected/15 border-status-connected/40 text-status-connected'
                   : 'bg-dark-surface-container-high border-dark-outline-variant text-dark-on-surface-variant'
@@ -162,7 +175,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               {device.online ? 'Paired • Online' : 'Paired • Offline'}
             </span>
           </div>
-          <p id="dev-meta" className="text-sm text-dark-on-surface-variant font-mono">
+          <p id="dev-meta" className="text-xs sm:text-sm text-dark-on-surface-variant font-mono break-all">
             {MODE_LABELS[device.mode]} • {device.adbSerial ? `ADB ${device.adbSerial}` : `${device.host}:${device.port}`} •{' '}
             {device.batteryPct !== null ? `${device.batteryPct}% Battery` : 'Battery —'} • {storageLabel}
           </p>
@@ -218,20 +231,20 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         {cards
           .filter((c) => !c.hiddenOnly || showHidden)
-          .map((card) => (
+          .map(({ key, title, Icon, subtitle }) => (
             <button
-              key={card.key}
+              key={key}
               type="button"
-              onClick={() => onJump('files', card.key)}
-              className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary p-4 text-left flex flex-col gap-2.5 transition-colors group"
+              onClick={() => onJump('files', key)}
+              className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary p-4 text-left flex flex-col gap-3 transition-colors group min-w-0"
             >
-              <span className="material-symbols-outlined text-dark-primary text-2xl group-hover:scale-105 transition-transform">
-                {card.icon}
-              </span>
-              <div>
-                <h2 className="font-semibold text-sm">{card.title}</h2>
-                <p className="text-xs text-dark-on-surface-variant font-mono tabular-nums mt-0.5">
-                  {card.subtitle}
+              <div className="w-9 h-9 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant/60 flex items-center justify-center shrink-0">
+                <Icon className="w-4 h-4 text-dark-primary" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-semibold text-sm truncate">{title}</h2>
+                <p className="text-xs text-dark-on-surface-variant font-mono tabular-nums mt-0.5 truncate">
+                  {subtitle}
                 </p>
               </div>
             </button>

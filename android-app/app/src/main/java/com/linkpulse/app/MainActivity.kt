@@ -23,6 +23,7 @@ import com.linkpulse.app.ui.navigation.CompanionTab
 import com.linkpulse.app.ui.screens.FilesScreen
 import com.linkpulse.app.ui.screens.HubScreen
 import com.linkpulse.app.ui.screens.QueueScreen
+import com.linkpulse.app.ui.screens.RemoteScreen
 import com.linkpulse.app.ui.screens.ScanQrScreen
 
 class MainActivity : ComponentActivity() {
@@ -87,6 +88,12 @@ class MainActivity : ComponentActivity() {
                                 onTogglePauseTask = repo::togglePauseTask,
                                 onClearCompleted = repo::clearCompleted,
                                 onCancelAll = repo::cancelAllAndClear
+                            )
+
+                            CompanionTab.REMOTE -> RemoteScreen(
+                                state = state,
+                                onRemoteAction = repo::sendRemoteCommand,
+                                onGoScanQr = { activeTab = CompanionTab.QR }
                             )
 
                             CompanionTab.QR -> ScanQrScreen(

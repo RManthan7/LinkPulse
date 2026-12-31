@@ -1,4 +1,5 @@
 import React from 'react';
+import { ArrowDown, ArrowLeftRight, ArrowUp, Pause, Play } from 'lucide-react';
 import { formatBytes, formatSpeed, pct } from '../lib/format';
 import type { TransferItem } from '../types';
 
@@ -64,9 +65,7 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
 
       {items.length === 0 ? (
         <div className="p-12 rounded-2xl bg-dark-surface-container-low border border-dashed border-dark-outline-variant flex flex-col items-center gap-2.5 text-center">
-          <span className="material-symbols-outlined text-3xl text-dark-on-surface-variant/50">
-            swap_horiz
-          </span>
+          <ArrowLeftRight className="w-8 h-8 text-dark-on-surface-variant/50" />
           <h2 className="font-semibold text-base">Transfer queue is empty</h2>
           <p className="text-sm text-dark-on-surface-variant max-w-sm">
             Real uploads and downloads from your paired phones will appear here with live calculated MB/s speed.
@@ -105,13 +104,15 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
             return (
               <div
                 key={item.id}
-                className="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant flex flex-col gap-2.5"
+                className="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant flex flex-col gap-2.5 min-w-0"
               >
-                <div className="flex flex-wrap justify-between items-center gap-2 text-sm">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="material-symbols-outlined text-base text-dark-primary">
-                      {item.direction === 'upload' ? 'upload' : 'download'}
-                    </span>
+                <div className="flex justify-between items-center gap-3 text-sm min-w-0">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    {item.direction === 'upload' ? (
+                      <ArrowUp className="w-4 h-4 text-dark-primary shrink-0" />
+                    ) : (
+                      <ArrowDown className="w-4 h-4 text-dark-primary shrink-0" />
+                    )}
                     <span className={`font-medium truncate ${item.name.startsWith('.') ? 'font-mono' : ''}`}>
                       {item.name}
                     </span>
@@ -121,16 +122,14 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
                     <span className={`font-mono text-xs tabular-nums ${statusColor}`}>
                       {statusText}
                     </span>
-                    {!isDone && (
+                    {!isDone && !isFailed && (
                       <button
                         type="button"
                         onClick={() => onTogglePauseItem(item.id)}
                         className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary text-dark-on-surface transition-colors"
                         aria-label={isPaused ? `Resume ${item.name}` : `Pause ${item.name}`}
                       >
-                        <span className="material-symbols-outlined text-sm">
-                          {isPaused ? 'play_arrow' : 'pause'}
-                        </span>
+                        {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
                       </button>
                     )}
                   </div>
@@ -143,16 +142,16 @@ export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
                   />
                 </div>
 
-                <div className="flex flex-wrap justify-between gap-2 text-xs text-dark-on-surface-variant font-mono tabular-nums">
-                  <span>
+                <div className="flex flex-wrap justify-between gap-2 text-xs text-dark-on-surface-variant font-mono tabular-nums min-w-0">
+                  <span className="truncate max-w-md">
                     {item.direction === 'upload' ? 'PC → Phone' : 'Phone → PC'} • {item.targetPath}
                   </span>
-                  <span>
+                  <span className="shrink-0">
                     {formatBytes(item.transferredBytes)} / {formatBytes(item.totalBytes)}
                   </span>
                 </div>
                 {item.error && (
-                  <p className="text-xs font-mono text-status-warning">{item.error}</p>
+                  <p className="text-xs font-mono text-status-warning truncate">{item.error}</p>
                 )}
               </div>
             );

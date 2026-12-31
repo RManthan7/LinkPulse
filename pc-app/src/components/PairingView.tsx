@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
+import { RefreshCw } from 'lucide-react';
 import { MODE_LABELS, type DeviceInfo, type PairingPayload } from '../types';
 
 interface PairingViewProps {
@@ -71,13 +72,12 @@ export const PairingView: React.FC<PairingViewProps> = ({
           onClick={onRefresh}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary text-xs font-medium"
         >
-          <span className="material-symbols-outlined text-sm">refresh</span>
+          <RefreshCw className="w-3.5 h-3.5 shrink-0" />
           <span>Refresh Devices</span>
         </button>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* USB ADB & LAN Discovery */}
         <div className="p-6 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant flex flex-col justify-between gap-4">
           <div className="space-y-3">
             <div>
@@ -122,12 +122,11 @@ export const PairingView: React.FC<PairingViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 font-mono text-xs text-dark-primary">
-            <span className="w-2 h-2 rounded-full bg-status-connected pulse-dot" />
-            <span>Listening on USB &amp; LAN ({payload.host}:{payload.port})...</span>
+            <span className="w-2 h-2 rounded-full bg-status-connected pulse-dot shrink-0" />
+            <span className="truncate">Listening on USB &amp; LAN ({payload.host}:{payload.port})...</span>
           </div>
         </div>
 
-        {/* QR & 6-Digit PIN */}
         <div className="p-6 rounded-xl bg-dark-surface-container-low border border-dark-primary flex flex-col items-center justify-center gap-4 text-center">
           <h2 className="font-semibold text-lg">2. Scan QR from Android App</h2>
 
@@ -159,7 +158,6 @@ export const PairingView: React.FC<PairingViewProps> = ({
         </div>
       </div>
 
-      {/* Saved / Paired Devices with Remove / Unpair */}
       <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-5 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-semibold text-base">Saved Paired Devices</h2>
@@ -179,9 +177,9 @@ export const PairingView: React.FC<PairingViewProps> = ({
                 key={d.id}
                 className="p-3 rounded-lg bg-dark-surface-container border border-dark-outline-variant flex flex-wrap items-center justify-between gap-3"
               >
-                <div>
-                  <p className="text-sm font-medium">{d.name}</p>
-                  <p className="text-xs font-mono text-dark-on-surface-variant">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium truncate">{d.name}</p>
+                  <p className="text-xs font-mono text-dark-on-surface-variant truncate">
                     {d.online ? 'Online' : 'Offline'} • {MODE_LABELS[d.mode]} •{' '}
                     {d.adbSerial ? `ADB ${d.adbSerial}` : `${d.host}:${d.port}`}
                   </p>
@@ -189,7 +187,7 @@ export const PairingView: React.FC<PairingViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onUnpair(d.id)}
-                  className="px-3 py-1 rounded bg-dark-surface-container-high border border-dark-outline-variant hover:border-status-warning text-xs font-medium text-dark-on-surface-variant hover:text-status-warning transition-colors"
+                  className="px-3 py-1 rounded bg-dark-surface-container-high border border-dark-outline-variant hover:border-status-warning text-xs font-medium text-dark-on-surface-variant hover:text-status-warning transition-colors shrink-0"
                 >
                   Remove / Unpair
                 </button>

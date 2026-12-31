@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::broadcast;
 
-/// Binary frame tags sent from Android WebcamMicStreamer over TCP :47780
 pub const FRAME_VIDEO_JPEG: u8 = 0x01;
 pub const FRAME_AUDIO_PCM: u8 = 0x02;
 pub const FRAME_META_JSON: u8 = 0x03;
@@ -29,7 +29,7 @@ fn default_lens() -> String {
     "rear".to_string()
 }
 fn default_res() -> String {
-    "1080p".to_string()
+    "720p".to_string()
 }
 fn default_sr() -> u32 {
     48_000
@@ -37,13 +37,15 @@ fn default_sr() -> u32 {
 
 struct DeviceWebcamState {
     latest_jpeg: Vec<u8>,
+    frame_tx: broadcast::Sender<Vec<u8>>,
     status: WebcamStreamStatus,
     window_start: Instant,
     window_frames: u32,
     window_bytes: u64,
 }
 
-/// Phase 3 real multi-device CameraX JPEG + 48 kHz PCM audio TCP receiver (port 47780).
+/// Phase 3 real multi-device raw binary JPEG + 48 kHz PCM receiver (TCP :47780)
+/// with zero-lag `tokio::sync::broadcast` MJPEG fanout to WebView2!
 #[derive(Clone)]
 pub struct WebcamMicModule {
     listening: Arc<AtomicBool>,
@@ -74,6 +76,7 @@ impl WebcamMicModule {
             loop {
                 match listener.accept().await {
                     Ok((stream, addr)) => {
+                        let _ = stream.set_nodelay(true);
                         let m = this.clone();
                         let fallback_id = addr.ip().to_string();
                         tokio::spawn(async move {
@@ -86,6 +89,29 @@ impl WebcamMicModule {
                 }
             }
         })
+    }
+
+    fn new_device_state(device_id: String, lens: String, resolution: String, sample_rate: u32, now: u64) -> DeviceWebcamState {
+        let (frame_tx, _) = broadcast::channel(8);
+        DeviceWebcamState {
+            latest_jpeg: Vec::new(),
+            frame_tx,
+            status: WebcamStreamStatus {
+                device_id,
+                active: true,
+                lens,
+                resolution,
+                fps: 0.0,
+                bitrate_mbps: 0.0,
+                audio_active: false,
+                audio_sample_rate: sample_rate,
+                audio_level_pct: 0,
+                last_frame_ms: now,
+            },
+            window_start: Instant::now(),
+            window_frames: 0,
+            window_bytes: 0,
+        }
     }
 
     async fn handle_client(&self, mut stream: TcpStream, fallback_id: String) -> std::io::Result<()> {
@@ -112,24 +138,11 @@ impl WebcamMicModule {
                 FRAME_META_JSON => {
                     if let Ok(hello) = serde_json::from_slice::<StreamHello>(&payload) {
                         device_id = hello.device_id.clone();
-                        let entry = map.entry(device_id.clone()).or_insert_with(|| DeviceWebcamState {
-                            latest_jpeg: Vec::new(),
-                            status: WebcamStreamStatus {
-                                device_id: device_id.clone(),
-                                active: true,
-                                lens: hello.lens.clone(),
-                                resolution: hello.resolution.clone(),
-                                fps: 0.0,
-                                bitrate_mbps: 0.0,
-                                audio_active: false,
-                                audio_sample_rate: hello.sample_rate,
-                                audio_level_pct: 0,
-                                last_frame_ms: now,
-                            },
-                            window_start: Instant::now(),
-                            window_frames: 0,
-                            window_bytes: 0,
-                        });
+                        let entry = map
+                            .entry(device_id.clone())
+                            .or_insert_with(|| {
+                                Self::new_device_state(device_id.clone(), hello.lens.clone(), hello.resolution.clone(), hello.sample_rate, now)
+                            });
                         entry.status.active = true;
                         entry.status.lens = hello.lens;
                         entry.status.resolution = hello.resolution;
@@ -137,24 +150,10 @@ impl WebcamMicModule {
                     }
                 }
                 FRAME_VIDEO_JPEG => {
-                    let entry = map.entry(device_id.clone()).or_insert_with(|| DeviceWebcamState {
-                        latest_jpeg: Vec::new(),
-                        status: WebcamStreamStatus {
-                            device_id: device_id.clone(),
-                            active: true,
-                            lens: "rear".into(),
-                            resolution: "1080p".into(),
-                            fps: 0.0,
-                            bitrate_mbps: 0.0,
-                            audio_active: false,
-                            audio_sample_rate: 48_000,
-                            audio_level_pct: 0,
-                            last_frame_ms: now,
-                        },
-                        window_start: Instant::now(),
-                        window_frames: 0,
-                        window_bytes: 0,
-                    });
+                    let entry = map
+                        .entry(device_id.clone())
+                        .or_insert_with(|| Self::new_device_state(device_id.clone(), "rear".into(), "720p".into(), 48_000, now));
+                    let _ = entry.frame_tx.send(payload.clone());
                     entry.latest_jpeg = payload;
                     entry.status.active = true;
                     entry.status.last_frame_ms = now;
@@ -172,24 +171,9 @@ impl WebcamMicModule {
                 }
                 FRAME_AUDIO_PCM => {
                     let level = compute_pcm16_rms_pct(&payload);
-                    let entry = map.entry(device_id.clone()).or_insert_with(|| DeviceWebcamState {
-                        latest_jpeg: Vec::new(),
-                        status: WebcamStreamStatus {
-                            device_id: device_id.clone(),
-                            active: true,
-                            lens: "rear".into(),
-                            resolution: "1080p".into(),
-                            fps: 0.0,
-                            bitrate_mbps: 0.0,
-                            audio_active: true,
-                            audio_sample_rate: 48_000,
-                            audio_level_pct: level,
-                            last_frame_ms: now,
-                        },
-                        window_start: Instant::now(),
-                        window_frames: 0,
-                        window_bytes: 0,
-                    });
+                    let entry = map
+                        .entry(device_id.clone())
+                        .or_insert_with(|| Self::new_device_state(device_id.clone(), "rear".into(), "720p".into(), 48_000, now));
                     entry.status.audio_active = true;
                     entry.status.audio_level_pct = level;
                     entry.status.last_frame_ms = now;
@@ -198,7 +182,6 @@ impl WebcamMicModule {
             }
         }
 
-        // Stream disconnected: mark inactive
         let mut map = self.streams.lock().unwrap();
         if let Some(entry) = map.get_mut(&device_id) {
             entry.status.active = false;
@@ -208,6 +191,21 @@ impl WebcamMicModule {
             entry.status.audio_level_pct = 0;
         }
         Ok(())
+    }
+
+    /// Subscribes to live raw JPEG frames for zero-overhead MJPEG HTTP streaming.
+    pub fn subscribe_frames(&self, device_id: &str) -> (Option<Vec<u8>>, Option<broadcast::Receiver<Vec<u8>>>) {
+        let map = self.streams.lock().unwrap();
+        let entry = map
+            .get(device_id)
+            .or_else(|| map.values().find(|e| e.status.active));
+        match entry {
+            Some(e) => {
+                let first = if e.latest_jpeg.is_empty() { None } else { Some(e.latest_jpeg.clone()) };
+                (first, Some(e.frame_tx.subscribe()))
+            }
+            None => (None, None),
+        }
     }
 
     pub fn get_status(&self, device_id: &str) -> WebcamStreamStatus {
@@ -223,7 +221,6 @@ impl WebcamMicModule {
             }
             return entry.status.clone();
         }
-        // Also match single active stream by host/fallback if id differs
         if let Some(entry) = map.values().find(|e| e.status.active) {
             return entry.status.clone();
         }
@@ -231,7 +228,7 @@ impl WebcamMicModule {
             device_id: device_id.to_string(),
             active: false,
             lens: "rear".into(),
-            resolution: "1080p".into(),
+            resolution: "720p".into(),
             fps: 0.0,
             bitrate_mbps: 0.0,
             audio_active: false,
@@ -253,7 +250,6 @@ impl WebcamMicModule {
     }
 }
 
-/// Computes normalized 0..100 RMS amplitude from 16-bit little-endian PCM audio chunks.
 pub fn compute_pcm16_rms_pct(pcm: &[u8]) -> u8 {
     if pcm.len() < 2 {
         return 0;
@@ -295,9 +291,9 @@ impl FeatureModule for WebcamMicModule {
                 "standby".into()
             },
             summary: if active > 0 {
-                format!("{active} live CameraX/PCM stream(s) on :{WEBCAM_TCP_PORT}")
+                format!("{active} live MJPEG/PCM stream(s) on :{WEBCAM_TCP_PORT}")
             } else {
-                format!("Listening for CameraX JPEG + 48 kHz PCM on TCP :{WEBCAM_TCP_PORT}")
+                format!("Listening for raw binary JPEG + 48 kHz PCM on TCP :{WEBCAM_TCP_PORT}")
             },
         }
     }

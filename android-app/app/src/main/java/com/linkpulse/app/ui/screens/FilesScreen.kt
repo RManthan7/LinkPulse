@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,9 +33,13 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.linkpulse.app.core.ThumbnailCache
 import com.linkpulse.app.data.FileCategory
 import com.linkpulse.app.data.FileEntry
 import com.linkpulse.app.data.FilesSource
@@ -335,17 +341,77 @@ fun FilesScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f).padding(end = 8.dp)
                         ) {
-                            Icon(
-                                imageVector = when {
-                                    file.isDir -> Icons.Outlined.Folder
-                                    checked -> Icons.Outlined.CheckCircle
-                                    else -> Icons.Outlined.RadioButtonUnchecked
-                                },
-                                contentDescription = null,
-                                tint = if (file.isDir || checked) LinkPulseColors.Primary else LinkPulseColors.OnSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            val showThumb = !isPc && !file.isDir &&
+                                (file.category == FileCategory.PHOTOS || file.category == FileCategory.VIDEOS)
+                            if (showThumb) {
+                                val thumb by produceState(
+                                    initialValue = ThumbnailCache.getCached(file.absolutePath),
+                                    key1 = file.absolutePath
+                                ) {
+                                    if (value == null) {
+                                        value = ThumbnailCache.load(file.absolutePath, file.category)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(LinkPulseColors.SurfaceContainerHigh)
+                                        .border(
+                                            1.dp,
+                                            if (checked) LinkPulseColors.Primary else LinkPulseColors.OutlineVariant,
+                                            RoundedCornerShape(8.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val bmp = thumb
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = file.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (checked) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                            contentDescription = null,
+                                            tint = if (checked) LinkPulseColors.Primary else LinkPulseColors.OnSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    if (checked && bmp != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(2.dp)
+                                                .size(16.dp)
+                                                .clip(CircleShape)
+                                                .background(LinkPulseColors.SurfaceContainerLowest),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.CheckCircle,
+                                                contentDescription = null,
+                                                tint = LinkPulseColors.Primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = when {
+                                        file.isDir -> Icons.Outlined.Folder
+                                        checked -> Icons.Outlined.CheckCircle
+                                        else -> Icons.Outlined.RadioButtonUnchecked
+                                    },
+                                    contentDescription = null,
+                                    tint = if (file.isDir || checked) LinkPulseColors.Primary else LinkPulseColors.OnSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = file.name,

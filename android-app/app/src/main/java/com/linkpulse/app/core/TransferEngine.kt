@@ -147,6 +147,7 @@ class TransferEngine {
                         connectTimeout = 10_000
                         readTimeout = 60_000
                         setRequestProperty("Connection", "close")
+                        pc.sessionToken?.let { setRequestProperty("X-LinkPulse-Token", it) }
                         if (existing > 0L) setRequestProperty("Range", "bytes=$existing-")
                     }
 
@@ -189,6 +190,7 @@ class TransferEngine {
         val conn = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 3000
             readTimeout = 3000
+            pc.sessionToken?.let { setRequestProperty("X-LinkPulse-Token", it) }
         }
         val text = conn.inputStream.bufferedReader().readText()
         conn.disconnect()

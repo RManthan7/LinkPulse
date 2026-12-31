@@ -302,6 +302,17 @@ async fn read_chunked_body_to_file(
     Ok(total_written)
 }
 
+fn is_authorized(remote_ip: &str, headers: &HashMap<String, String>, state: &HttpServerState) -> bool {
+    // Allow loopback (local WebView2 MJPEG & USB ADB reverse tunnel)
+    if remote_ip == "127.0.0.1" || remote_ip == "::1" || remote_ip == "::ffff:127.0.0.1" {
+        return true;
+    }
+    headers
+        .get("x-linkpulse-token")
+        .map(|tok| state.pairing.is_valid_token(tok.trim()))
+        .unwrap_or(false)
+}
+
 async fn handle_connection(
     mut stream: TcpStream,
     remote_ip: String,
@@ -326,6 +337,82 @@ async fn handle_connection(
                 &json!({ "ok": true, "app": "LinkPulse", "version": PROTOCOL_VERSION }),
             )
             .await
+        }
+        ("GET", "/api/webcam/stream") => {
+            if !is_authorized(&remote_ip, &headers, &state) {
+                return write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Pairing token required" })).await;
+            }
+            let device_id = query.get("device_id").cloned().unwrap_or_default();
+            let (first, rx_opt) = state.modules.webcam.subscribe_frames(&device_id);
+            let hdr = "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\nCache-Control: no-cache, no-store, must-revalidate\r\nPragma: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+            stream.write_all(hdr.as_bytes()).await?;
+
+            let write_mjpeg_frame = |jpeg: &[u8]| -> Vec<u8> {
+                let mut part = format!(
+                    "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
+                    jpeg.len()
+                )
+                .into_bytes();
+                part.extend_from_slice(jpeg);
+                part.extend_from_slice(b"\r\n");
+                part
+            };
+
+            if let Some(jpeg) = first {
+                if stream.write_all(&write_mjpeg_frame(&jpeg)).await.is_err() {
+                    return Ok(());
+                }
+                let _ = stream.flush().await;
+            }
+
+            if let Some(mut rx) = rx_opt {
+                loop {
+                    match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
+                        Ok(Ok(jpeg)) => {
+                            if stream.write_all(&write_mjpeg_frame(&jpeg)).await.is_err() {
+                                break;
+                            }
+                            let _ = stream.flush().await;
+                        }
+                        Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+                        _ => break,
+                    }
+                }
+            }
+            Ok(())
+        }
+        ("POST", "/api/remote") => {
+            if !is_authorized(&remote_ip, &headers, &state) {
+                return write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Pairing token required" })).await;
+            }
+            let content_len = headers
+                .get("content-length")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0)
+                .min(16 * 1024);
+            let mut body = leftover;
+            while body.len() < content_len {
+                let mut tmp = vec![0u8; (content_len - body.len()).min(2048)];
+                let n = stream.read(&mut tmp).await?;
+                if n == 0 {
+                    break;
+                }
+                body.extend_from_slice(&tmp[..n]);
+            }
+            let v: serde_json::Value = match serde_json::from_slice(&body[..body.len().min(content_len)]) {
+                Ok(val) => val,
+                Err(e) => {
+                    return write_json(&mut stream, "400 Bad Request", &json!({ "error": e.to_string() })).await;
+                }
+            };
+            let action = v.get("action").and_then(|a| a.as_str()).unwrap_or("");
+            let dx = v.get("dx").and_then(|n| n.as_f64()).unwrap_or(0.0);
+            let dy = v.get("dy").and_then(|n| n.as_f64()).unwrap_or(0.0);
+            let button = v.get("button").and_then(|b| b.as_str()).unwrap_or("left");
+            match state.modules.remote.execute_action(action, dx, dy, button) {
+                Ok(msg) => write_json(&mut stream, "200 OK", &json!({ "ok": true, "message": msg })).await,
+                Err(err) => write_json(&mut stream, "400 Bad Request", &json!({ "ok": false, "error": err })).await,
+            }
         }
         ("GET", "/api/info") => {
             let dir = state.queue.receive_dir();
@@ -369,6 +456,9 @@ async fn handle_connection(
             write_json(&mut stream, status, &serde_json::to_value(res).unwrap()).await
         }
         ("GET", "/api/files") => {
+            if !is_authorized(&remote_ip, &headers, &state) {
+                return write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Pairing token required" })).await;
+            }
             let raw_dir = query
                 .get("path")
                 .filter(|s| !s.trim().is_empty())
@@ -393,6 +483,9 @@ async fn handle_connection(
             }
         }
         ("GET", "/api/download") => {
+            if !is_authorized(&remote_ip, &headers, &state) {
+                return write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Pairing token required" })).await;
+            }
             let Some(file_path) = query.get("path") else {
                 return write_json(&mut stream, "400 Bad Request", &json!({ "error": "Missing path" })).await;
             };
@@ -443,6 +536,9 @@ async fn handle_connection(
             Ok(())
         }
         ("GET", "/api/upload/status") => {
+            if !is_authorized(&remote_ip, &headers, &state) {
+                return write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Pairing token required" })).await;
+            }
             let id = query.get("id").cloned().unwrap_or_default();
             let received = state.queue.get_received_bytes(&id);
             write_json(
@@ -453,6 +549,9 @@ async fn handle_connection(
             .await
         }
         ("POST", "/api/upload") => {
+            if !is_authorized(&remote_ip, &headers, &state) {
+                return write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Pairing token required" })).await;
+            }
             let raw_name = headers
                 .get("x-file-name")
                 .cloned()

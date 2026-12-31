@@ -31,9 +31,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Phase 3 CameraX live JPEG + 48 kHz mono PCM16 AudioRecord streamer.
- * Fixes diagonal green-line tearing on Xiaomi/Redmi/Qualcomm/MediaTek devices by using
- * `imageProxy.toBitmap()` (strict rowStride/pixelStride aware) + proper rotationDegrees.
+ * Low-latency raw binary JPEG + 48 kHz mono PCM16 streamer tuned for 20-30 fps.
+ * Uses `OUTPUT_IMAGE_FORMAT_RGBA_8888` + `toBitmap()` (stride-safe on Xiaomi/Redmi)
+ * with a reused ByteArrayOutputStream on a dedicated encoder thread (zero GC churn).
  */
 class WebcamMicStreamer(
     private val context: Context,
@@ -48,6 +48,7 @@ class WebcamMicStreamer(
     private var audioRecord: AudioRecord? = null
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private val encodeExecutor = Executors.newSingleThreadExecutor()
+    private val jpegBuffer = ByteArrayOutputStream(96 * 1024)
 
     private val FRAME_VIDEO_JPEG: Byte = 0x01
     private val FRAME_AUDIO_PCM: Byte = 0x02
@@ -70,11 +71,11 @@ class WebcamMicStreamer(
             runCatching {
                 val sock = Socket()
                 sock.tcpNoDelay = true
+                sock.sendBufferSize = 256 * 1024
                 sock.connect(InetSocketAddress(pc.host, pc.webcamPort), 5000)
                 sock.soTimeout = 10_000
                 socket = sock
-                val dos = DataOutputStream(sock.getOutputStream())
-                output = dos
+                output = DataOutputStream(sock.getOutputStream())
 
                 val hello = JSONObject()
                     .put("device_id", "android-${Build.MODEL.lowercase().replace(' ', '-')}")
@@ -83,7 +84,7 @@ class WebcamMicStreamer(
                     .put("sample_rate", 48_000)
                     .toString()
                     .toByteArray(Charsets.UTF_8)
-                sendFrame(FRAME_META_JSON, hello)
+                sendFrame(FRAME_META_JSON, hello, hello.size)
 
                 launch(Dispatchers.Main) {
                     bindCameraX(lifecycleOwner, lens, resolution, onStatus)
@@ -91,7 +92,8 @@ class WebcamMicStreamer(
                 if (micEnabled) {
                     startAudio48k()
                 }
-                onStatus("Live $resolution $lens → ${pc.host}:${pc.webcamPort}")
+                val resLabel = if (resolution == "1080p") "720p HD" else "640x480"
+                onStatus("Live $resLabel $lens → ${pc.host}:${pc.webcamPort}")
             }.onFailure { err ->
                 running.set(false)
                 onStatus("Stream error: ${err.message}")
@@ -110,6 +112,7 @@ class WebcamMicStreamer(
             runCatching {
                 val provider = future.get()
                 cameraProvider = provider
+                // Default fast 640x480 (smooth 25-30 fps); optional 1280x720 HD
                 val targetSize = if (resolution == "1080p") Size(1280, 720) else Size(640, 480)
                 val selector = if (lens == "front") {
                     CameraSelector.DEFAULT_FRONT_CAMERA
@@ -124,7 +127,8 @@ class WebcamMicStreamer(
                     .build()
 
                 val isFront = lens == "front"
-                val jpegQuality = if (resolution == "1080p") 74 else 70
+                // JPEG quality 58 (fast 640x480) / 64 (HD) for smooth high-fps TCP streaming
+                val jpegQuality = if (resolution == "1080p") 64 else 58
 
                 val analysis = ImageAnalysis.Builder()
                     .setResolutionSelector(resSelector)
@@ -136,8 +140,8 @@ class WebcamMicStreamer(
                         val encoding = AtomicBoolean(false)
                         ia.setAnalyzer(cameraExecutor) { proxy ->
                             val now = System.currentTimeMillis()
-                            // ~25 fps target (38 ms spacing) — drop frame if encoder is busy
-                            if (!running.get() || now - lastSentMs < 38L || !encoding.compareAndSet(false, true)) {
+                            // ~30 fps cap (30 ms spacing); immediately drop if previous frame is still encoding
+                            if (!running.get() || now - lastSentMs < 30L || !encoding.compareAndSet(false, true)) {
                                 proxy.close()
                                 return@setAnalyzer
                             }
@@ -152,27 +156,27 @@ class WebcamMicStreamer(
                             }
 
                             encodeExecutor.execute {
-                                var rotated: Bitmap? = null
+                                var transformed: Bitmap? = null
                                 try {
                                     val finalBmp = if (rotation != 0 || isFront) {
                                         val m = Matrix()
                                         if (rotation != 0) m.postRotate(rotation.toFloat())
                                         if (isFront) m.postScale(-1f, 1f)
-                                        rotated = Bitmap.createBitmap(
-                                            rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, m, true
+                                        transformed = Bitmap.createBitmap(
+                                            rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, m, false
                                         )
-                                        rotated
+                                        transformed
                                     } else {
                                         rawBitmap
                                     }
-                                    val out = ByteArrayOutputStream(64 * 1024)
-                                    finalBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
-                                    val bytes = out.toByteArray()
-                                    if (running.get() && bytes.isNotEmpty()) {
-                                        runCatching { sendFrame(FRAME_VIDEO_JPEG, bytes) }
+                                    jpegBuffer.reset()
+                                    finalBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, jpegBuffer)
+                                    val data = jpegBuffer.toByteArray()
+                                    if (running.get() && data.isNotEmpty()) {
+                                        runCatching { sendFrame(FRAME_VIDEO_JPEG, data, data.size) }
                                     }
                                 } finally {
-                                    if (rotated != null && rotated !== rawBitmap) rotated.recycle()
+                                    if (transformed != null && transformed !== rawBitmap) transformed.recycle()
                                     rawBitmap.recycle()
                                     encoding.set(false)
                                 }
@@ -211,7 +215,7 @@ class WebcamMicStreamer(
                 while (isActive && running.get()) {
                     val read = rec.read(buf, 0, buf.size)
                     if (read > 0) {
-                        sendFrame(FRAME_AUDIO_PCM, if (read == buf.size) buf else buf.copyOf(read))
+                        sendFrame(FRAME_AUDIO_PCM, buf, read)
                     }
                 }
             }
@@ -219,11 +223,11 @@ class WebcamMicStreamer(
     }
 
     @Synchronized
-    private fun sendFrame(tag: Byte, payload: ByteArray) {
+    private fun sendFrame(tag: Byte, payload: ByteArray, length: Int) {
         val dos = output ?: return
         dos.writeByte(tag.toInt())
-        dos.writeInt(payload.size)
-        dos.write(payload)
+        dos.writeInt(length)
+        dos.write(payload, 0, length)
         dos.flush()
     }
 

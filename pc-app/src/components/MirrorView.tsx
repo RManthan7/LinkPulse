@@ -1,5 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeft,
+  Camera,
+  Cast,
+  Home,
+  MonitorSmartphone,
+  RotateCw,
+  Volume1,
+  Volume2,
+  Wifi,
+} from 'lucide-react';
+import {
   fetchScrcpyStatus,
   isTauriRuntime,
   sendDeviceControl,
@@ -85,6 +97,17 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
     }
   };
 
+  const controlButtons = [
+    { label: 'Back', Icon: ArrowLeft, action: 'back' },
+    { label: 'Home', Icon: Home, action: 'home' },
+    { label: 'Screenshot', Icon: Camera, action: 'screenshot' },
+    { label: 'Rotate', Icon: RotateCw, action: 'rotate' },
+    { label: 'Vol Up', Icon: Volume2, action: 'vol_up' },
+    { label: 'Vol Down', Icon: Volume1, action: 'vol_down' },
+  ];
+
+  const isWifiDevice = device && !device.adbSerial;
+
   return (
     <section className="flex flex-col gap-5">
       <div className="flex flex-wrap justify-between items-center gap-3">
@@ -122,7 +145,7 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
         <div className="rounded-xl bg-status-warning/10 border border-status-warning/40 p-4 text-xs text-status-warning flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1 min-w-0 flex-1">
             <p className="font-semibold flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-base">warning</span>
+              <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>Missing Windows CLI tools (checked PATH, WinGet, Android SDK &amp; Scoop)</span>
             </p>
             {!tools.adbAvailable && (
@@ -140,18 +163,29 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
             Re-scan Paths
           </button>
         </div>
-      ) : tools && (
-        <div className="rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant px-3.5 py-2 text-[11px] font-mono text-dark-on-surface-variant flex flex-wrap gap-x-4 gap-y-1">
-          <span className="text-status-connected">✓ adb: {tools.adbPath}</span>
-          <span className="text-status-connected">✓ scrcpy: {tools.scrcpyPath}</span>
+      ) : (
+        tools && (
+          <div className="rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant px-3.5 py-2 text-[11px] font-mono text-dark-on-surface-variant flex flex-wrap gap-x-4 gap-y-1">
+            <span className="text-status-connected">✓ adb: {tools.adbPath}</span>
+            <span className="text-status-connected">✓ scrcpy: {tools.scrcpyPath}</span>
+          </div>
+        )
+      )}
+
+      {/* Clear one-line Wi-Fi ADB helper guide */}
+      {(isWifiDevice || (errorMsg && errorMsg.toLowerCase().includes('adb'))) && (
+        <div className="rounded-xl bg-dark-surface-container-low border border-dark-primary/40 px-4 py-2.5 text-xs text-dark-on-surface flex items-center gap-2.5">
+          <Wifi className="w-4 h-4 text-dark-primary shrink-0" />
+          <span className="font-mono break-words">
+            Wi-Fi ADB tip: Enable Wireless Debugging or plug in USB once and run{' '}
+            <span className="text-dark-primary font-semibold">adb tcpip 5555</span>
+          </span>
         </div>
       )}
 
       {!device ? (
         <div className="rounded-2xl bg-dark-surface-container-low border border-dashed border-dark-outline-variant p-12 flex flex-col items-center gap-3 text-center">
-          <span className="material-symbols-outlined text-3xl text-dark-on-surface-variant/50">
-            phonelink_off
-          </span>
+          <MonitorSmartphone className="w-9 h-9 text-dark-on-surface-variant/50" />
           <p className="text-sm text-dark-on-surface-variant">
             No phone paired — pair a device via USB ADB or Wi-Fi to mirror its screen.
           </p>
@@ -170,13 +204,11 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
               running ? 'border-dark-primary' : 'border-dark-outline-variant'
             }`}
           >
-            <span
-              className={`material-symbols-outlined text-5xl ${
-                running ? 'text-dark-primary' : 'text-dark-on-surface-variant/40'
-              }`}
-            >
-              {running ? 'cast_connected' : 'phonelink'}
-            </span>
+            {running ? (
+              <Cast className="w-12 h-12 text-dark-primary" />
+            ) : (
+              <MonitorSmartphone className="w-12 h-12 text-dark-on-surface-variant/40" />
+            )}
             <span className="text-base font-medium text-dark-on-surface">
               {running ? `${device.name} mirroring in Scrcpy window` : `${device.name} Mirror Ready`}
             </span>
@@ -210,32 +242,25 @@ export const MirrorView: React.FC<MirrorViewProps> = ({ device, tools, onRefresh
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              {[
-                { label: 'Back', icon: 'arrow_back', action: 'back' },
-                { label: 'Home', icon: 'home', action: 'home' },
-                { label: 'Screenshot', icon: 'screenshot', action: 'screenshot' },
-                { label: 'Rotate', icon: 'screen_rotation', action: 'rotate' },
-                { label: 'Vol Up', icon: 'volume_up', action: 'vol_up' },
-                { label: 'Vol Down', icon: 'volume_down', action: 'vol_down' },
-              ].map((btn) => (
+              {controlButtons.map(({ label, Icon, action }) => (
                 <button
-                  key={btn.label}
+                  key={label}
                   type="button"
-                  onClick={() => handleControl(btn.action)}
-                  className="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex items-center gap-2 text-sm font-medium transition-colors"
+                  onClick={() => handleControl(action)}
+                  className="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex items-center gap-2.5 text-sm font-medium transition-colors min-w-0"
                 >
-                  <span className="material-symbols-outlined text-dark-primary">{btn.icon}</span>
-                  <span>{btn.label}</span>
+                  <Icon className="w-4 h-4 text-dark-primary shrink-0" />
+                  <span className="truncate">{label}</span>
                 </button>
               ))}
             </div>
 
             {errorMsg && (
-              <p className="font-mono text-xs text-status-warning bg-status-warning/10 border border-status-warning/40 rounded-lg px-3 py-2">
+              <p className="font-mono text-xs text-status-warning bg-status-warning/10 border border-status-warning/40 rounded-lg px-3 py-2 break-words">
                 {errorMsg}
               </p>
             )}
-            <p className="font-mono text-xs text-dark-on-surface-variant bg-dark-surface-container-lowest border border-dark-outline-variant rounded-lg px-3 py-2">
+            <p className="font-mono text-xs text-dark-on-surface-variant bg-dark-surface-container-lowest border border-dark-outline-variant rounded-lg px-3 py-2 break-words">
               {statusMsg}
             </p>
           </div>

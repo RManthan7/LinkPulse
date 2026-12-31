@@ -1,4 +1,5 @@
 import React from 'react';
+import { Gauge } from 'lucide-react';
 import { MODE_LABELS, type ConnectionMode, type DeviceInfo, type NavView } from '../types';
 
 interface TopBarProps {
@@ -33,7 +34,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onSelectView('pairing')}
             className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-dark-surface-container-low border border-dashed border-dark-outline-variant hover:border-dark-primary text-xs font-medium text-dark-on-surface-variant hover:text-dark-primary transition-colors"
           >
-            <span className="w-2 h-2 rounded-full bg-status-warning" />
+            <span className="w-2 h-2 rounded-full bg-status-warning shrink-0" />
             <span>No phone paired • Pair device</span>
           </button>
         ) : (
@@ -51,13 +52,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                 }`}
               >
                 <span
-                  className={`w-2 h-2 rounded-full ${
+                  className={`w-2 h-2 rounded-full shrink-0 ${
                     dev.online ? 'bg-status-connected' : 'bg-dark-on-surface-variant/50'
                   }`}
                 />
                 <span className="truncate max-w-[160px]">{dev.name}</span>
                 <span
-                  className={`text-[10px] font-mono uppercase px-1.5 py-0.5 rounded ${
+                  className={`text-[10px] font-mono uppercase px-1.5 py-0.5 rounded shrink-0 ${
                     dev.online
                       ? 'bg-status-connected/15 text-status-connected'
                       : 'bg-dark-surface-container-highest text-dark-on-surface-variant'
@@ -112,13 +113,13 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         <span
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-mono text-xs tabular-nums shrink-0 ${
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-mono text-xs tabular-nums shrink-0 ${
             liveSpeedLabel === 'Paused'
               ? 'bg-status-warning/10 border-status-warning/40 text-status-warning'
               : 'bg-dark-surface-container-high border-dark-outline-variant text-dark-primary'
           }`}
         >
-          <span className="material-symbols-outlined text-sm">speed</span>
+          <Gauge className="w-3.5 h-3.5 shrink-0" />
           <span id="live-speed">{liveSpeedLabel}</span>
         </span>
       </div>

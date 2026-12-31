@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { Video, VideoOff } from 'lucide-react';
 import {
-  fetchWebcamFrame,
   fetchWebcamStatus,
   isTauriRuntime,
   setPhoneWebcamEnabled,
@@ -18,14 +18,13 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
   const [micEnabled, setMicEnabled] = useState(false);
   const [lens, setLens] = useState<'rear' | 'front'>('rear');
   const [resolution, setResolution] = useState<'720p' | '1080p'>('720p');
-  const [frameUrl, setFrameUrl] = useState<string | null>(null);
   const [streamStatus, setStreamStatus] = useState<WebcamStreamStatus | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [streamKey, setStreamKey] = useState(0);
 
-  // Poll live CameraX JPEG frame & 48 kHz PCM audio VU level from TCP :47780
+  // Poll lightweight stream stats only (video renders natively via zero-overhead HTTP MJPEG!)
   useEffect(() => {
     if (!device || !isTauriRuntime()) {
-      setFrameUrl(null);
       setStreamStatus(null);
       return;
     }
@@ -33,25 +32,23 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
     const poll = async () => {
       try {
         const st = await fetchWebcamStatus(device.id);
-        if (cancelled) return;
-        setStreamStatus(st);
-        if (st && st.active) {
-          const url = await fetchWebcamFrame(device.id);
-          if (!cancelled) setFrameUrl(url);
-        } else {
-          setFrameUrl(null);
-        }
+        if (!cancelled) setStreamStatus(st);
       } catch {
         // Ignore transient poll errors
       }
     };
     poll();
-    const timer = window.setInterval(poll, 120);
+    const timer = window.setInterval(poll, 500);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
   }, [device?.id]);
+
+  const mjpegUrl =
+    device && isTauriRuntime() && streamStatus?.active
+      ? `http://127.0.0.1:47778/api/webcam/stream?device_id=${encodeURIComponent(device.id)}&k=${streamKey}`
+      : null;
 
   const pushConfig = async (
     nextCam: boolean,
@@ -67,6 +64,7 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
     }
     try {
       await setPhoneWebcamEnabled(device.id, nextCam || nextMic, nextLens, nextRes, nextMic);
+      setStreamKey((k) => k + 1);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }
@@ -78,19 +76,19 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
         <div>
           <h1 className="font-headline text-2xl font-semibold tracking-tight">Webcam &amp; Mic</h1>
           <p className="text-sm text-dark-on-surface-variant">
-            CameraX live video + 48 kHz PCM microphone stream over USB / Wi-Fi (TCP port :47780)
+            Zero-lag MJPEG video (20–30 fps) + 48 kHz PCM microphone over TCP :47780
           </p>
         </div>
         {streamStatus && (
           <span
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-mono text-xs border ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-mono text-xs border shrink-0 ${
               streamStatus.active
                 ? 'bg-status-connected/15 border-status-connected/40 text-status-connected'
                 : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface-variant'
             }`}
           >
             <span
-              className={`w-2 h-2 rounded-full ${
+              className={`w-2 h-2 rounded-full shrink-0 ${
                 streamStatus.active ? 'bg-status-connected' : 'bg-dark-on-surface-variant/40'
               }`}
             />
@@ -103,9 +101,7 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
 
       {!device ? (
         <div className="rounded-2xl bg-dark-surface-container-low border border-dashed border-dark-outline-variant p-12 flex flex-col items-center gap-3 text-center">
-          <span className="material-symbols-outlined text-3xl text-dark-on-surface-variant/50">
-            videocam_off
-          </span>
+          <VideoOff className="w-9 h-9 text-dark-on-surface-variant/50" />
           <p className="text-sm text-dark-on-surface-variant">
             Pair a phone over USB or Wi-Fi to stream its camera and microphone.
           </p>
@@ -119,19 +115,17 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start min-w-0">
-          {/* Live Video Preview */}
+          {/* Native MJPEG Video Preview — zero Base64 IPC overhead! */}
           <div className="xl:col-span-7 min-w-0 rounded-2xl bg-dark-surface-container-lowest border border-dark-outline-variant overflow-hidden aspect-video flex items-center justify-center relative">
-            {frameUrl ? (
+            {mjpegUrl ? (
               <img
-                src={frameUrl}
+                src={mjpegUrl}
                 alt={`Live camera feed from ${device.name}`}
                 className="w-full h-full object-contain bg-black"
               />
             ) : (
               <div className="flex flex-col items-center gap-2 text-center p-6">
-                <span className="material-symbols-outlined text-4xl text-dark-on-surface-variant/40">
-                  videocam
-                </span>
+                <Video className="w-10 h-10 text-dark-on-surface-variant/40" />
                 <p className="text-sm text-dark-on-surface-variant">
                   No live video received on TCP :47780
                 </p>
@@ -148,10 +142,10 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
               <div className="flex justify-between items-center gap-3 min-w-0">
                 <div className="min-w-0 flex-1">
                   <span className="text-sm font-medium block truncate">
-                    {resolution} {lens === 'rear' ? 'Rear' : 'Front'} Camera
+                    {resolution === '720p' ? '640×480 Fast' : '720p HD'} {lens === 'rear' ? 'Rear' : 'Front'} Camera
                   </span>
                   <span className="text-xs text-dark-on-surface-variant block truncate">
-                    CameraX JPEG frames over :47780
+                    Raw binary JPEG stream (:47780 → MJPEG)
                   </span>
                 </div>
                 <div className="shrink-0">
@@ -170,7 +164,7 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
                 <div className="min-w-0 flex-1">
                   <span className="text-sm font-medium block truncate">Phone Microphone</span>
                   <span className="text-xs text-dark-on-surface-variant block truncate">
-                    48 kHz mono PCM16
+                    48 kHz mono PCM16 (background safe)
                   </span>
                 </div>
                 <div className="shrink-0">
@@ -185,7 +179,6 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
                 </div>
               </div>
 
-              {/* Audio VU Meter */}
               <div className="pt-1 space-y-1">
                 <div className="flex justify-between text-[11px] font-mono text-dark-on-surface-variant">
                   <span>Mic Input Level</span>
@@ -241,7 +234,7 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
                           : 'bg-dark-surface-container border-dark-outline-variant text-dark-on-surface-variant'
                       }`}
                     >
-                      {r === '720p' ? '720p (Low CPU)' : '1080p HD'}
+                      {r === '720p' ? '640×480 (Smooth 30 fps)' : '720p HD'}
                     </button>
                   ))}
                 </div>
@@ -249,7 +242,7 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
             </div>
 
             {errorMsg && (
-              <p className="font-mono text-xs text-status-warning bg-status-warning/10 border border-status-warning/40 rounded-lg px-3 py-2">
+              <p className="font-mono text-xs text-status-warning bg-status-warning/10 border border-status-warning/40 rounded-lg px-3 py-2 break-words">
                 {errorMsg}
               </p>
             )}

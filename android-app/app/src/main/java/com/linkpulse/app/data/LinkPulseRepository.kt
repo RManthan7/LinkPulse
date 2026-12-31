@@ -53,6 +53,7 @@ data class LinkPulseUiState(
     val allowAppMirror: Boolean = true,
     val flashEnabled: Boolean = false,
     val pairingStatusMessage: String? = null,
+    val remoteStatus: String = "Ready",
 ) {
     val liveSpeedLabel: String
         get() {
@@ -165,6 +166,13 @@ class LinkPulseRepository(private val context: Context) {
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5000
                     readTimeout = 10000
+                    pc.sessionToken?.let { setRequestProperty("X-LinkPulse-Token", it) }
+                }
+                val code = conn.responseCode
+                if (code == 401) {
+                    conn.disconnect()
+                    _uiState.update { it.copy(pcFiles = emptyList(), pcFilesError = "Re-pair to access PC files (token rejected)") }
+                    return@launch
                 }
                 val text = conn.inputStream.bufferedReader().readText()
                 conn.disconnect()
@@ -422,6 +430,54 @@ class LinkPulseRepository(private val context: Context) {
 
     fun toggleFlash(enabled: Boolean) {
         _uiState.update { it.copy(flashEnabled = enabled) }
+    }
+
+    fun sendRemoteCommand(action: String, dx: Float = 0f, dy: Float = 0f, button: String = "left") {
+        val pc = _uiState.value.pairedPc ?: run {
+            _uiState.update { it.copy(remoteStatus = "Pair a Windows PC first") }
+            return
+        }
+        scope.launch {
+            runCatching {
+                val payload = JSONObject()
+                    .put("action", action)
+                    .put("dx", dx.toDouble())
+                    .put("dy", dy.toDouble())
+                    .put("button", button)
+                    .toString()
+                    .toByteArray(Charsets.UTF_8)
+                val url = URL("http://${pc.host}:${pc.httpPort}/api/remote")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 2500
+                    readTimeout = 2500
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Connection", "close")
+                    pc.sessionToken?.let { setRequestProperty("X-LinkPulse-Token", it) }
+                    setFixedLengthStreamingMode(payload.size)
+                }
+                conn.outputStream.use { it.write(payload); it.flush() }
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()?.readText().orEmpty()
+                conn.disconnect()
+                if (code == 401) {
+                    _uiState.update { it.copy(remoteStatus = "Re-pair required (token rejected)") }
+                } else if (code in 200..299) {
+                    if (action != "mouse_move") {
+                        val msg = runCatching { JSONObject(body).optString("message", action) }.getOrDefault(action)
+                        _uiState.update { it.copy(remoteStatus = msg) }
+                    }
+                } else {
+                    _uiState.update { it.copy(remoteStatus = "Remote failed (HTTP $code)") }
+                }
+            }.onFailure { err ->
+                if (action != "mouse_move") {
+                    _uiState.update { it.copy(remoteStatus = "Unreachable: ${err.message}") }
+                }
+            }
+        }
     }
 
     fun pairWithManualPin(hostOverride: String, rawPin: String) {
