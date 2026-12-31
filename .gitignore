@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+pc-app/node_modules/
+
+# Build outputs
+dist/
+pc-app/dist/
+pc-app/tsconfig.tsbuildinfo
+target/
+pc-app/src-tauri/target/
+pc-app/src-tauri/linkpulse-core/target/
+pc-app/src-tauri/gen/
+
+# Android / Gradle
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

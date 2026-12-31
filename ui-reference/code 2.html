@@ -1,0 +1,358 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LinkPulse — Unified Desktop Hub</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            'status-connected': '#2DD4BF',
+            'status-warning': '#FFB873',
+            'dark-primary': '#4CD7F6',
+            'dark-on-primary': '#003640',
+            'dark-surface': '#0E1416',
+            'dark-surface-container-lowest': '#090F11',
+            'dark-surface-container-low': '#171D1E',
+            'dark-surface-container': '#1B2122',
+            'dark-surface-container-high': '#252B2D',
+            'dark-surface-container-highest': '#303638',
+            'dark-on-surface': '#DEE3E6',
+            'dark-on-surface-variant': '#BCC9CD',
+            'dark-outline-variant': '#3D494C',
+          },
+          fontFamily: {
+            'headline': ['"Wix Madefor Display"', 'sans-serif'],
+            'body': ['"Instrument Sans"', 'sans-serif'],
+            'mono': ['"Red Hat Mono"', 'monospace'],
+          },
+        }
+      }
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Wix+Madefor+Display:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-dark-surface text-dark-on-surface font-body antialiased">
+
+  <div class="min-h-screen flex bg-dark-surface">
+    <!-- Sidebar -->
+    <aside class="hidden md:flex w-60 shrink-0 min-h-screen bg-dark-surface-container-lowest border-r border-dark-outline-variant flex-col justify-between p-4">
+      <div class="flex flex-col gap-6">
+        <div class="flex items-center gap-2 px-2">
+          <div class="w-8 h-8 rounded bg-dark-primary text-dark-on-primary flex items-center justify-center">
+            <span class="material-symbols-outlined text-base">hub</span>
+          </div>
+          <div class="flex flex-col leading-tight">
+            <span class="font-headline text-sm font-semibold">LinkPulse</span>
+            <span class="font-mono text-[11px] text-dark-on-surface-variant">WIN11-PC</span>
+          </div>
+        </div>
+
+        <nav class="flex flex-col gap-1">
+          <button type="button" data-nav="devices" class="nav-item flex items-center gap-2 px-3 py-2 rounded-lg bg-dark-surface-container-high text-dark-primary border border-dark-outline-variant text-sm font-medium text-left">
+            <span class="material-symbols-outlined text-base">devices</span>Devices
+          </button>
+          <button type="button" data-nav="files" class="nav-item flex items-center gap-2 px-3 py-2 rounded-lg text-dark-on-surface-variant hover:bg-dark-surface-container-low border border-transparent text-sm font-medium text-left">
+            <span class="material-symbols-outlined text-base">folder_open</span>File Manager
+          </button>
+          <button type="button" data-nav="queue" class="nav-item flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-dark-on-surface-variant hover:bg-dark-surface-container-low border border-transparent text-sm font-medium text-left">
+            <span class="flex items-center gap-2"><span class="material-symbols-outlined text-base">bolt</span>Transfer Queue</span>
+            <span class="px-2 rounded-full bg-dark-primary text-dark-on-primary font-mono text-xs">3</span>
+          </button>
+          <button type="button" data-nav="mirror" class="nav-item flex items-center gap-2 px-3 py-2 rounded-lg text-dark-on-surface-variant hover:bg-dark-surface-container-low border border-transparent text-sm font-medium text-left">
+            <span class="material-symbols-outlined text-base">phonelink</span>App Mirror
+          </button>
+          <button type="button" data-nav="webcam" class="nav-item flex items-center gap-2 px-3 py-2 rounded-lg text-dark-on-surface-variant hover:bg-dark-surface-container-low border border-transparent text-sm font-medium text-left">
+            <span class="material-symbols-outlined text-base">videocam</span>Webcam &amp; Mic
+          </button>
+          <button type="button" data-nav="remote" class="nav-item flex items-center gap-2 px-3 py-2 rounded-lg text-dark-on-surface-variant hover:bg-dark-surface-container-low border border-transparent text-sm font-medium text-left">
+            <span class="material-symbols-outlined text-base">settings_remote</span>PC Remote
+          </button>
+        </nav>
+      </div>
+
+      <button type="button" data-nav="pairing" class="nav-item rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary p-3 text-left flex flex-col gap-1">
+        <div class="flex items-center gap-1.5 text-dark-primary text-xs font-medium">
+          <span class="material-symbols-outlined text-sm">qr_code_2</span>Easy Pairing
+        </div>
+        <p class="text-xs text-dark-on-surface-variant">Plug in USB or scan QR to add a phone.</p>
+      </button>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="flex-1 min-w-0 flex flex-col">
+      <!-- Top Bar -->
+      <header class="sticky top-0 z-20 bg-dark-surface border-b border-dark-outline-variant px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" data-device="redmi" class="device-tab inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-dark-surface-container-high border border-dark-primary text-sm font-medium">
+            <span class="w-2 h-2 rounded-full bg-status-connected"></span>Redmi 12 5G
+          </button>
+          <button type="button" data-device="moto" class="device-tab inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant text-sm font-medium">
+            <span class="w-2 h-2 rounded-full bg-status-connected"></span>Moto G96
+          </button>
+        </div>
+
+        <div class="flex items-center gap-3 flex-wrap">
+          <div class="inline-flex items-center gap-1 p-1 rounded-full bg-dark-surface-container-low border border-dark-outline-variant">
+            <button type="button" data-speed="142.8 MB/s" class="mode-pill px-3 py-1 rounded-full bg-dark-primary text-dark-on-primary text-xs font-medium">USB</button>
+            <button type="button" data-speed="86.4 MB/s" class="mode-pill px-3 py-1 rounded-full text-dark-on-surface-variant text-xs font-medium">Wi-Fi</button>
+            <button type="button" data-speed="64.2 MB/s" class="mode-pill px-3 py-1 rounded-full text-dark-on-surface-variant text-xs font-medium">Hotspot</button>
+            <button type="button" data-speed="2.4 MB/s" class="mode-pill px-3 py-1 rounded-full text-dark-on-surface-variant text-xs font-medium">Bluetooth</button>
+            <button type="button" data-speed="18.6 MB/s" class="mode-pill px-3 py-1 rounded-full text-dark-on-surface-variant text-xs font-medium">Internet</button>
+          </div>
+          <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-dark-surface-container-high border border-dark-outline-variant text-dark-primary font-mono text-xs tabular-nums">
+            <span class="material-symbols-outlined text-sm">speed</span>
+            <span id="live-speed">142.8 MB/s</span>
+          </span>
+        </div>
+      </header>
+
+      <main class="flex-1 p-6 max-w-6xl w-full mx-auto flex flex-col gap-6">
+        <!-- DEVICES -->
+        <section id="panel-devices" class="hub-panel flex flex-col gap-6">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 id="dev-title" class="font-headline text-2xl font-semibold">Redmi 12 5G Hub</h1>
+              <p id="dev-meta" class="text-sm text-dark-on-surface-variant">Connected via USB Cable • 84% Battery • 72 GB free</p>
+            </div>
+            <div class="flex gap-2">
+              <button data-nav-jump="pairing" type="button" class="px-4 py-2 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant text-sm font-medium">Pair Phone</button>
+              <button data-nav-jump="files" type="button" class="px-4 py-2 rounded-lg bg-dark-primary text-dark-on-primary text-sm font-semibold">Send Files</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <button type="button" data-nav-jump="files" class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary p-4 text-left flex flex-col gap-2">
+              <span class="material-symbols-outlined text-dark-primary">photo_library</span>
+              <div><h3 class="font-semibold">Photos</h3><p class="text-xs text-dark-on-surface-variant">1,420 • 4.8 GB</p></div>
+            </button>
+            <button type="button" data-nav-jump="files" class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary p-4 text-left flex flex-col gap-2">
+              <span class="material-symbols-outlined text-dark-primary">movie</span>
+              <div><h3 class="font-semibold">Videos</h3><p class="text-xs text-dark-on-surface-variant">86 • 12.4 GB</p></div>
+            </button>
+            <button type="button" data-nav-jump="files" class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary p-4 text-left flex flex-col gap-2">
+              <span class="material-symbols-outlined text-dark-primary">music_note</span>
+              <div><h3 class="font-semibold">Audio</h3><p class="text-xs text-dark-on-surface-variant">312 • 1.9 GB</p></div>
+            </button>
+            <button type="button" data-nav-jump="files" class="hidden-dot-el rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary p-4 text-left flex flex-col gap-2">
+              <span class="material-symbols-outlined text-dark-primary">visibility_off</span>
+              <div><h3 class="font-semibold">Hidden .files</h3><p class="text-xs text-dark-on-surface-variant">48 • 320 MB</p></div>
+            </button>
+          </div>
+        </section>
+
+        <!-- FILE MANAGER -->
+        <section id="panel-files" class="hub-panel flex flex-col gap-5" hidden>
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 class="font-headline text-2xl font-semibold">File Manager</h1>
+              <p class="text-sm text-dark-on-surface-variant">Browse Photos, Videos, Audio, and Hidden .files</p>
+            </div>
+            <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
+              <span>Show Hidden .files</span>
+              <button id="d-hidden-toggle" type="button" role="switch" aria-checked="true" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border border-dark-primary bg-dark-primary p-0.5">
+                <span class="inline-block h-4 w-4 translate-x-5 rounded-full bg-dark-on-primary"></span>
+              </button>
+            </label>
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            <button type="button" data-cat="photos" class="cat-tab px-4 py-1.5 rounded-full bg-dark-primary text-dark-on-primary text-sm font-medium">Photos</button>
+            <button type="button" data-cat="videos" class="cat-tab px-4 py-1.5 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant text-sm font-medium">Videos</button>
+            <button type="button" data-cat="audio" class="cat-tab px-4 py-1.5 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant text-sm font-medium">Audio</button>
+            <button type="button" data-cat="hidden" class="cat-tab hidden-dot-el px-4 py-1.5 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant text-sm font-medium">Hidden .files</button>
+          </div>
+
+          <article class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-2">
+            <div id="cat-photos" class="cat-list flex flex-col gap-2">
+              <div class="p-3 rounded-lg bg-dark-surface-container border border-dark-outline-variant flex justify-between items-center">
+                <div><p class="text-sm font-medium">IMG_4821_RAW.dng</p><p class="font-mono text-xs text-dark-on-surface-variant">/DCIM/Camera • 28.4 MB</p></div>
+                <button type="button" class="copy-pc-btn px-3 py-1 rounded bg-dark-surface-container-high text-dark-primary text-xs font-medium">Copy to PC</button>
+              </div>
+            </div>
+            <div id="cat-videos" class="cat-list flex flex-col gap-2" hidden>
+              <div class="p-3 rounded-lg bg-dark-surface-container border border-dark-outline-variant flex justify-between items-center">
+                <div><p class="text-sm font-medium">Vacation_4K_Clip.mp4</p><p class="font-mono text-xs text-dark-on-surface-variant">/DCIM/Camera • 1.5 GB</p></div>
+                <button type="button" class="copy-pc-btn px-3 py-1 rounded bg-dark-surface-container-high text-dark-primary text-xs font-medium">Copy to PC</button>
+              </div>
+            </div>
+            <div id="cat-audio" class="cat-list flex flex-col gap-2" hidden>
+              <div class="p-3 rounded-lg bg-dark-surface-container border border-dark-outline-variant flex justify-between items-center">
+                <div><p class="text-sm font-medium">Voice_Memo.m4a</p><p class="font-mono text-xs text-dark-on-surface-variant">/Recordings • 14.2 MB</p></div>
+                <button type="button" class="copy-pc-btn px-3 py-1 rounded bg-dark-surface-container-high text-dark-primary text-xs font-medium">Copy to PC</button>
+              </div>
+            </div>
+            <div id="cat-hidden" class="cat-list hidden-dot-el flex flex-col gap-2" hidden>
+              <div class="p-3 rounded-lg bg-dark-surface-container border border-dark-outline-variant flex justify-between items-center">
+                <div><p class="font-mono text-sm font-medium">.nomedia</p><p class="font-mono text-xs text-dark-on-surface-variant">/Android/media/.nomedia • 12 KB</p></div>
+                <button type="button" class="copy-pc-btn px-3 py-1 rounded bg-dark-surface-container-high text-dark-primary text-xs font-medium">Copy to PC</button>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <!-- QUEUE -->
+        <section id="panel-queue" class="hub-panel flex flex-col gap-5" hidden>
+          <div class="flex justify-between items-center">
+            <h1 class="font-headline text-2xl font-semibold">Fast Transfer Queue</h1>
+            <button id="d-pause-btn" type="button" class="px-4 py-2 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant text-sm font-medium">Pause All</button>
+          </div>
+          <div class="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant flex flex-col gap-2">
+            <div class="flex justify-between text-sm">
+              <span>Vacation_4K_Clip.mp4</span>
+              <span id="d-q-status" class="font-mono text-xs text-dark-primary">74% • 142.8 MB/s</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-dark-surface-container-highest overflow-hidden">
+              <div class="h-full w-3/4 rounded-full bg-dark-primary"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- MIRROR -->
+        <section id="panel-mirror" class="hub-panel flex flex-col gap-5" hidden>
+          <h1 class="font-headline text-2xl font-semibold">App Mirror &amp; Control</h1>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+            <div class="rounded-2xl bg-dark-surface-container-lowest border-2 border-dark-outline-variant p-4 max-w-xs w-full mx-auto h-80 flex items-center justify-center text-dark-on-surface-variant text-sm">
+              Live Scrcpy Mirror Frame (60 fps)
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <button type="button" class="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex items-center gap-2"><span class="material-symbols-outlined text-dark-primary">arrow_back</span>Back</button>
+              <button type="button" class="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex items-center gap-2"><span class="material-symbols-outlined text-dark-primary">home</span>Home</button>
+              <button type="button" class="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex items-center gap-2"><span class="material-symbols-outlined text-dark-primary">screenshot</span>Screenshot</button>
+              <button type="button" class="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex items-center gap-2"><span class="material-symbols-outlined text-dark-primary">screen_rotation</span>Rotate</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- WEBCAM -->
+        <section id="panel-webcam" class="hub-panel flex flex-col gap-5" hidden>
+          <h1 class="font-headline text-2xl font-semibold">Webcam &amp; Mic</h1>
+          <div class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-3">
+            <div class="flex justify-between items-center"><span class="text-sm font-medium">1080p Rear Camera</span><span class="font-mono text-xs text-status-connected">Ready</span></div>
+            <div class="flex justify-between items-center border-t border-dark-outline-variant pt-3"><span class="text-sm font-medium">Phone Microphone</span><span class="font-mono text-xs text-dark-on-surface-variant">Standby</span></div>
+          </div>
+        </section>
+
+        <!-- REMOTE -->
+        <section id="panel-remote" class="hub-panel flex flex-col gap-5" hidden>
+          <h1 class="font-headline text-2xl font-semibold">PC Remote</h1>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <button type="button" class="p-6 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex flex-col items-center gap-2"><span class="material-symbols-outlined text-2xl text-dark-primary">play_pause</span>Media Controls</button>
+            <button type="button" class="p-6 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex flex-col items-center gap-2"><span class="material-symbols-outlined text-2xl text-dark-primary">touch_app</span>Wireless Trackpad</button>
+            <button type="button" class="p-6 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary flex flex-col items-center gap-2"><span class="material-symbols-outlined text-2xl text-dark-primary">lock</span>Lock PC</button>
+          </div>
+        </section>
+
+        <!-- PAIRING -->
+        <section id="panel-pairing" class="hub-panel flex flex-col gap-5" hidden>
+          <h1 class="font-headline text-2xl font-semibold">Easy Pairing &amp; QR Code</h1>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div class="p-6 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant flex flex-col justify-between gap-4">
+              <div><h2 class="font-semibold text-lg">1. Plug in USB Cable</h2><p class="text-sm text-dark-on-surface-variant mt-1">Auto-connects via ADB and switches to Wi-Fi when unplugged.</p></div>
+              <span class="font-mono text-xs text-dark-primary">Listening on USB...</span>
+            </div>
+            <div class="p-6 rounded-xl bg-dark-surface-container-low border border-dark-primary flex flex-col items-center gap-4 text-center">
+              <h2 class="font-semibold text-lg">2. Scan QR from Android App</h2>
+              <div class="p-2 rounded-lg bg-white">
+                <svg width="120" height="120" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" fill="#FFF"/><rect x="12" y="12" width="36" height="36" stroke="#090F11" stroke-width="6"/><rect x="96" y="12" width="36" height="36" stroke="#090F11" stroke-width="6"/><rect x="12" y="96" width="36" height="36" stroke="#090F11" stroke-width="6"/><rect x="64" y="64" width="24" height="24" fill="#06B6D4"/></svg>
+              </div>
+              <span class="font-mono text-sm text-dark-primary">PIN: 482-910</span>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const devices = {
+        redmi: { title: 'Redmi 12 5G Hub', meta: 'Connected via USB Cable • 84% Battery • 72 GB free' },
+        moto: { title: 'Moto G96 Hub', meta: 'Connected via Wi-Fi Direct • 68% Battery • 114 GB free' }
+      };
+
+      const navItems = document.querySelectorAll('.nav-item');
+      const panels = document.querySelectorAll('.hub-panel');
+      function switchPanel(name) {
+        panels.forEach(p => p.id === 'panel-' + name ? p.removeAttribute('hidden') : p.setAttribute('hidden', ''));
+        navItems.forEach(n => {
+          const active = n.getAttribute('data-nav') === name;
+          if (!n.classList.contains('rounded-xl')) {
+            n.className = active
+              ? 'nav-item flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-dark-surface-container-high text-dark-primary border border-dark-outline-variant text-sm font-medium text-left'
+              : 'nav-item flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-dark-on-surface-variant hover:bg-dark-surface-container-low border border-transparent text-sm font-medium text-left';
+          }
+        });
+      }
+
+      navItems.forEach(n => n.addEventListener('click', () => switchPanel(n.getAttribute('data-nav'))));
+      document.querySelectorAll('[data-nav-jump]').forEach(b => b.addEventListener('click', () => switchPanel(b.getAttribute('data-nav-jump'))));
+
+      document.querySelectorAll('.device-tab').forEach(tab => {
+        tab.addEventListener('click', () => {
+          document.querySelectorAll('.device-tab').forEach(t => t.className = 'device-tab inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant text-sm font-medium');
+          tab.className = 'device-tab inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-dark-surface-container-high border border-dark-primary text-sm font-medium';
+          const info = devices[tab.getAttribute('data-device')];
+          document.getElementById('dev-title').textContent = info.title;
+          document.getElementById('dev-meta').textContent = info.meta;
+        });
+      });
+
+      const speedEl = document.getElementById('live-speed');
+      document.querySelectorAll('.mode-pill').forEach(pill => {
+        pill.addEventListener('click', () => {
+          document.querySelectorAll('.mode-pill').forEach(p => p.className = 'mode-pill px-3 py-1 rounded-full text-dark-on-surface-variant text-xs font-medium');
+          pill.className = 'mode-pill px-3 py-1 rounded-full bg-dark-primary text-dark-on-primary text-xs font-medium';
+          speedEl.textContent = pill.getAttribute('data-speed');
+        });
+      });
+
+      document.querySelectorAll('.cat-tab').forEach(tab => {
+        tab.addEventListener('click', () => {
+          document.querySelectorAll('.cat-tab').forEach(t => t.className = t.className.replace('bg-dark-primary text-dark-on-primary', 'bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant'));
+          tab.className = tab.className.replace('bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant', 'bg-dark-primary text-dark-on-primary');
+          const target = tab.getAttribute('data-cat');
+          document.querySelectorAll('.cat-list').forEach(l => l.id === 'cat-' + target ? l.removeAttribute('hidden') : l.setAttribute('hidden', ''));
+        });
+      });
+
+      // Hidden .files Toggle
+      const hToggle = document.getElementById('d-hidden-toggle');
+      hToggle.addEventListener('click', () => {
+        const next = hToggle.getAttribute('aria-checked') !== 'true';
+        hToggle.setAttribute('aria-checked', String(next));
+        const thumb = hToggle.querySelector('span');
+        hToggle.classList.toggle('bg-dark-primary', next);
+        hToggle.classList.toggle('border-dark-primary', next);
+        hToggle.classList.toggle('bg-dark-surface-container-high', !next);
+        thumb.classList.toggle('translate-x-5', next);
+        thumb.classList.toggle('translate-x-0', !next);
+        thumb.classList.toggle('bg-dark-on-primary', next);
+        thumb.classList.toggle('bg-dark-on-surface-variant', !next);
+        document.querySelectorAll('.hidden-dot-el').forEach(el => el.hidden = !next);
+      });
+
+      document.querySelectorAll('.copy-pc-btn').forEach(btn => {
+        btn.addEventListener('click', () => { btn.textContent = 'Queued!'; btn.classList.add('text-status-connected'); });
+      });
+
+      let dPaused = false;
+      document.getElementById('d-pause-btn').addEventListener('click', (e) => {
+        dPaused = !dPaused;
+        e.target.textContent = dPaused ? 'Resume All' : 'Pause All';
+        const st = document.getElementById('d-q-status');
+        st.textContent = dPaused ? 'Paused • 74%' : '74% • 142.8 MB/s';
+        st.className = dPaused ? 'font-mono text-xs text-status-warning' : 'font-mono text-xs text-dark-primary';
+      });
+    })();
+  </script>
+</body></html>

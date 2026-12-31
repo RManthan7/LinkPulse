@@ -1,0 +1,138 @@
+import React from 'react';
+import { formatBytes, pct } from '../lib/format';
+import type { TransferItem } from '../types';
+
+interface TransferQueueViewProps {
+  items: TransferItem[];
+  allPaused: boolean;
+  onTogglePauseAll: () => void;
+  onTogglePauseItem: (id: string) => void;
+  onClearCompleted: () => void;
+}
+
+export const TransferQueueView: React.FC<TransferQueueViewProps> = ({
+  items,
+  allPaused,
+  onTogglePauseAll,
+  onTogglePauseItem,
+  onClearCompleted,
+}) => {
+  const hasCompleted = items.some((i) => i.state === 'completed');
+
+  return (
+    <section className="flex flex-col gap-5">
+      <div className="flex flex-wrap justify-between items-center gap-3">
+        <div>
+          <h1 className="font-headline text-2xl font-semibold tracking-tight">Fast Transfer Queue</h1>
+          <p className="text-sm text-dark-on-surface-variant">
+            Chunked HTTP/TCP bidirectional engine with byte-exact Pause &amp; Resume
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {hasCompleted && (
+            <button
+              type="button"
+              onClick={onClearCompleted}
+              className="px-3.5 py-2 rounded-lg bg-dark-surface-container-low border border-dark-outline-variant hover:border-dark-primary/60 text-xs font-medium text-dark-on-surface-variant hover:text-dark-on-surface transition-colors"
+            >
+              Clear Completed
+            </button>
+          )}
+          <button
+            id="d-pause-btn"
+            type="button"
+            onClick={onTogglePauseAll}
+            className="px-4 py-2 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary text-sm font-medium transition-colors"
+          >
+            {allPaused ? 'Resume All' : 'Pause All'}
+          </button>
+        </div>
+      </div>
+
+      {items.length === 0 ? (
+        <div className="p-10 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant text-center text-sm text-dark-on-surface-variant">
+          No transfers queued. Send files from the File Manager or drag &amp; drop them in.
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {items.map((item) => {
+            const progress = pct(item.transferredBytes, item.totalBytes);
+            const isPaused = item.state === 'paused';
+            const isDone = item.state === 'completed';
+
+            const statusColor = isDone
+              ? 'text-status-connected'
+              : isPaused
+                ? 'text-status-warning'
+                : 'text-dark-primary';
+
+            const barColor = isDone
+              ? 'bg-status-connected'
+              : isPaused
+                ? 'bg-status-warning'
+                : 'bg-dark-primary';
+
+            const statusText = isDone
+              ? 'Done'
+              : isPaused
+                ? `Paused • ${progress}%`
+                : `${progress}% • ${item.speedMbps.toFixed(1)} MB/s`;
+
+            return (
+              <div
+                key={item.id}
+                className="p-4 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant flex flex-col gap-2.5"
+              >
+                <div className="flex flex-wrap justify-between items-center gap-2 text-sm">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="material-symbols-outlined text-base text-dark-primary">
+                      {item.direction === 'upload' ? 'upload' : 'download'}
+                    </span>
+                    <span className={`font-medium truncate ${item.name.startsWith('.') ? 'font-mono' : ''}`}>
+                      {item.name}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className={`font-mono text-xs tabular-nums ${statusColor}`}>
+                      {statusText}
+                    </span>
+                    {!isDone && (
+                      <button
+                        type="button"
+                        onClick={() => onTogglePauseItem(item.id)}
+                        className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary text-dark-on-surface transition-colors"
+                        aria-label={isPaused ? `Resume ${item.name}` : `Pause ${item.name}`}
+                      >
+                        <span className="material-symbols-outlined text-sm">
+                          {isPaused ? 'play_arrow' : 'pause'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="w-full h-1.5 rounded-full bg-dark-surface-container-highest overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+
+                <div className="flex justify-between text-xs text-dark-on-surface-variant font-mono tabular-nums">
+                  <span>
+                    {item.direction === 'upload' ? 'PC → Phone' : 'Phone → PC'} • {item.targetPath}
+                  </span>
+                  <span>
+                    {formatBytes(item.transferredBytes)} / {formatBytes(item.totalBytes)}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+};

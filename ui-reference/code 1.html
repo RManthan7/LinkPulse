@@ -1,0 +1,404 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LinkPulse — Unified Android Companion</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            'status-connected': '#2DD4BF',
+            'status-warning': '#FFB873',
+            'dark-primary': '#4CD7F6',
+            'dark-on-primary': '#003640',
+            'dark-surface': '#0E1416',
+            'dark-surface-container-lowest': '#090F11',
+            'dark-surface-container-low': '#171D1E',
+            'dark-surface-container': '#1B2122',
+            'dark-surface-container-high': '#252B2D',
+            'dark-surface-container-highest': '#303638',
+            'dark-on-surface': '#DEE3E6',
+            'dark-on-surface-variant': '#BCC9CD',
+            'dark-outline-variant': '#3D494C',
+          },
+          fontFamily: {
+            'headline': ['"Wix Madefor Display"', 'sans-serif'],
+            'body': ['"Instrument Sans"', 'sans-serif'],
+            'mono': ['"Red Hat Mono"', 'monospace'],
+          },
+        }
+      }
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Wix+Madefor+Display:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-dark-surface text-dark-on-surface font-body antialiased">
+
+  <div class="min-h-screen flex flex-col justify-between bg-dark-surface max-w-md mx-auto border-x border-dark-outline-variant/40">
+    <!-- Top Header -->
+    <header class="sticky top-0 z-20 bg-dark-surface border-b border-dark-outline-variant px-4 py-2 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded bg-dark-primary text-dark-on-primary flex items-center justify-center">
+          <span class="material-symbols-outlined text-base">hub</span>
+        </div>
+        <div class="flex flex-col leading-tight">
+          <span class="font-headline text-sm font-semibold">LinkPulse</span>
+          <span class="font-mono text-[11px] text-status-connected">WIN11-PC • Paired</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-dark-surface-container-high border border-dark-outline-variant text-dark-primary font-mono text-xs tabular-nums">
+          <span class="w-2 h-2 rounded-full bg-status-connected"></span>
+          <span id="mobile-speed">142.8 MB/s</span>
+        </span>
+        <button type="button" data-tab-jump="qr" aria-label="Scan QR" class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-primary">
+          <span class="material-symbols-outlined text-base">qr_code_scanner</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- TAB 1: HUB -->
+    <main id="tab-hub" class="m-panel flex-1 px-4 py-4 flex flex-col gap-4">
+      <section class="flex flex-col gap-1.5">
+        <span class="text-xs text-dark-on-surface-variant">Connection Mode</span>
+        <div class="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button type="button" data-speed="142.8 MB/s" class="m-mode-pill shrink-0 px-3 py-1 rounded-full bg-dark-primary text-dark-on-primary text-xs font-medium">USB</button>
+          <button type="button" data-speed="86.4 MB/s" class="m-mode-pill shrink-0 px-3 py-1 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant text-xs font-medium">Wi-Fi</button>
+          <button type="button" data-speed="64.2 MB/s" class="m-mode-pill shrink-0 px-3 py-1 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant text-xs font-medium">Hotspot</button>
+          <button type="button" data-speed="2.4 MB/s" class="m-mode-pill shrink-0 px-3 py-1 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant text-xs font-medium">Bluetooth</button>
+          <button type="button" data-speed="18.6 MB/s" class="m-mode-pill shrink-0 px-3 py-1 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant text-xs font-medium">Remote</button>
+        </div>
+      </section>
+
+      <!-- Quick Send -->
+      <article class="rounded-2xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-3">
+        <header class="flex items-center justify-between">
+          <div>
+            <h1 class="font-headline text-lg font-semibold">Quick Send</h1>
+            <p class="text-xs text-dark-on-surface-variant">Select categories to share with Windows</p>
+          </div>
+          <span class="material-symbols-outlined text-dark-primary">bolt</span>
+        </header>
+
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" data-cat-pick="Photos" class="pick-cat rounded-xl bg-dark-surface-container border border-dark-outline-variant p-3 flex items-center gap-2 text-left transition-colors">
+            <span class="material-symbols-outlined text-dark-primary">photo_library</span>
+            <span class="text-sm font-medium">Photos</span>
+          </button>
+          <button type="button" data-cat-pick="Videos" class="pick-cat rounded-xl bg-dark-surface-container border border-dark-outline-variant p-3 flex items-center gap-2 text-left transition-colors">
+            <span class="material-symbols-outlined text-dark-primary">movie</span>
+            <span class="text-sm font-medium">Videos</span>
+          </button>
+          <button type="button" data-cat-pick="Audio" class="pick-cat rounded-xl bg-dark-surface-container border border-dark-outline-variant p-3 flex items-center gap-2 text-left transition-colors">
+            <span class="material-symbols-outlined text-dark-primary">music_note</span>
+            <span class="text-sm font-medium">Audio</span>
+          </button>
+          <button type="button" data-cat-pick="Hidden .files" class="pick-cat rounded-xl bg-dark-surface-container border border-dark-outline-variant p-3 flex items-center gap-2 text-left transition-colors">
+            <span class="material-symbols-outlined text-dark-primary">visibility_off</span>
+            <span class="text-sm font-medium">Hidden .files</span>
+          </button>
+        </div>
+
+        <button id="send-pc-btn" type="button" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-dark-primary text-dark-on-primary text-sm font-semibold">
+          <span class="material-symbols-outlined text-base">upload_file</span>
+          <span id="send-pc-label">Send to Windows PC</span>
+        </button>
+      </article>
+
+      <!-- Active Transfer -->
+      <article class="rounded-2xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-semibold">Sending 1 of 3</span>
+          <span class="font-mono text-xs text-dark-primary">74%</span>
+        </div>
+        <div class="w-full h-1.5 rounded-full bg-dark-surface-container-highest overflow-hidden">
+          <div class="h-full w-3/4 rounded-full bg-dark-primary"></div>
+        </div>
+        <span class="text-xs text-dark-on-surface-variant">Vacation_4K_Clip.mp4 • 1.1 / 1.5 GB</span>
+      </article>
+
+      <!-- Toggles -->
+      <article class="rounded-2xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-3">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <span class="material-symbols-outlined text-dark-primary">videocam</span>
+            <div>
+              <p class="text-sm font-medium">Webcam &amp; Mic</p>
+              <p class="text-xs text-dark-on-surface-variant">1080p Rear Lens Active</p>
+            </div>
+          </div>
+          <button type="button" role="switch" aria-checked="true" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border border-dark-primary bg-dark-primary p-0.5 transition-colors">
+            <span class="inline-block h-4 w-4 translate-x-5 rounded-full bg-dark-on-primary transition-transform"></span>
+          </button>
+        </div>
+
+        <div class="border-t border-dark-outline-variant pt-3 flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <span class="material-symbols-outlined text-dark-primary">phonelink</span>
+            <div>
+              <p class="text-sm font-medium">Allow App Mirror</p>
+              <p class="text-xs text-dark-on-surface-variant">Control phone from Windows</p>
+            </div>
+          </div>
+          <button type="button" role="switch" aria-checked="true" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border border-dark-primary bg-dark-primary p-0.5 transition-colors">
+            <span class="inline-block h-4 w-4 translate-x-5 rounded-full bg-dark-on-primary transition-transform"></span>
+          </button>
+        </div>
+      </article>
+    </main>
+
+    <!-- TAB 2: FILES -->
+    <main id="tab-files" class="m-panel flex-1 px-4 py-4 flex flex-col gap-4" hidden>
+      <div class="flex items-center justify-between">
+        <div>
+          <h1 class="font-headline text-lg font-semibold">Phone Files</h1>
+          <p class="text-xs text-dark-on-surface-variant">Browse &amp; share to WIN11-PC</p>
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs">
+          <span>Show .files</span>
+          <button id="m-hidden-toggle" type="button" role="switch" aria-checked="true" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-dark-primary bg-dark-primary p-0.5">
+            <span class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-dark-on-primary"></span>
+          </button>
+        </label>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <div class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-3 flex items-center justify-between">
+          <div>
+            <p class="text-sm font-medium">IMG_4821_RAW.dng</p>
+            <p class="font-mono text-[11px] text-dark-on-surface-variant">/DCIM/Camera • 28.4 MB</p>
+          </div>
+          <button type="button" class="m-send-item px-3 py-1 rounded-lg bg-dark-surface-container-high text-dark-primary text-xs font-medium">Send</button>
+        </div>
+        <div class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-3 flex items-center justify-between">
+          <div>
+            <p class="text-sm font-medium">Vacation_4K_Clip.mp4</p>
+            <p class="font-mono text-[11px] text-dark-on-surface-variant">/DCIM/Camera • 1.5 GB</p>
+          </div>
+          <button type="button" class="m-send-item px-3 py-1 rounded-lg bg-dark-surface-container-high text-dark-primary text-xs font-medium">Send</button>
+        </div>
+        <div class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-3 flex items-center justify-between">
+          <div>
+            <p class="text-sm font-medium">Voice_Memo.m4a</p>
+            <p class="font-mono text-[11px] text-dark-on-surface-variant">/Recordings • 14.2 MB</p>
+          </div>
+          <button type="button" class="m-send-item px-3 py-1 rounded-lg bg-dark-surface-container-high text-dark-primary text-xs font-medium">Send</button>
+        </div>
+        <div id="m-hidden-file-row" class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-3 flex items-center justify-between">
+          <div>
+            <p class="font-mono text-sm font-medium">.nomedia</p>
+            <p class="font-mono text-[11px] text-dark-on-surface-variant">/Android/media/.nomedia • 12 KB</p>
+          </div>
+          <button type="button" class="m-send-item px-3 py-1 rounded-lg bg-dark-surface-container-high text-dark-primary text-xs font-medium">Send</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 3: QUEUE -->
+    <main id="tab-queue" class="m-panel flex-1 px-4 py-4 flex flex-col gap-4" hidden>
+      <div class="flex items-center justify-between">
+        <div>
+          <h1 class="font-headline text-lg font-semibold">Transfer Queue</h1>
+          <p class="text-xs text-dark-on-surface-variant">Active &amp; completed transfers</p>
+        </div>
+        <button id="m-pause-all" type="button" class="px-3 py-1 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant text-xs font-medium">Pause All</button>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <div class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-3 flex flex-col gap-2">
+          <div class="flex justify-between text-sm">
+            <span>Vacation_4K_Clip.mp4</span>
+            <span id="m-q-status" class="font-mono text-xs text-dark-primary">74% • 142.8 MB/s</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-dark-surface-container-highest overflow-hidden">
+            <div class="h-full w-3/4 rounded-full bg-dark-primary"></div>
+          </div>
+        </div>
+        <div class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-3 flex justify-between items-center text-sm">
+          <span>Camera_Backup.zip</span>
+          <span class="font-mono text-xs text-status-connected">Done</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 4: SCAN QR -->
+    <main id="tab-qr" class="m-panel flex-1 px-4 py-6 flex flex-col justify-between items-center gap-4" hidden>
+      <div class="w-full flex items-center justify-between">
+        <button type="button" data-tab-jump="hub" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-dark-surface-container-low border border-dark-outline-variant">
+          <span class="material-symbols-outlined text-base">arrow_back</span>
+        </button>
+        <h2 class="font-headline text-base font-semibold">Scan PC QR Code</h2>
+        <button id="flash-btn" type="button" aria-pressed="false" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant">
+          <span id="flash-icon" class="material-symbols-outlined text-base">flashlight_off</span>
+        </button>
+      </div>
+
+      <div class="flex flex-col items-center gap-4 my-auto">
+        <div class="relative w-60 h-60 rounded-2xl bg-dark-surface-container-lowest border border-dark-outline-variant flex flex-col items-center justify-center gap-3 p-4">
+          <span class="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-dark-primary rounded-tl-2xl"></span>
+          <span class="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-dark-primary rounded-tr-2xl"></span>
+          <span class="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-dark-primary rounded-bl-2xl"></span>
+          <span class="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-dark-primary rounded-br-2xl"></span>
+          <span class="material-symbols-outlined text-4xl text-dark-on-surface-variant opacity-50">qr_code_scanner</span>
+          <span class="font-mono text-xs text-dark-primary">Searching for PC...</span>
+        </div>
+        <p class="text-xs text-dark-on-surface-variant text-center max-w-xs">Point your camera at the QR code shown on your Windows PC app</p>
+      </div>
+
+      <div class="w-full rounded-2xl bg-dark-surface-container-low border border-dark-outline-variant p-3 flex flex-col gap-2">
+        <button id="manual-code-btn" type="button" class="w-full py-2 rounded-xl bg-dark-surface-container-high border border-dark-outline-variant text-xs font-medium">Enter 6-digit Pairing Code manually</button>
+        <div id="manual-code-box" class="flex items-center gap-2 rounded-xl bg-dark-surface-container border border-dark-outline-variant p-1.5" hidden>
+          <input id="pair-input" type="text" maxlength="7" placeholder="482-910" class="w-full bg-transparent border-0 focus:ring-0 font-mono text-sm text-dark-on-surface px-2">
+          <button id="pair-submit-btn" type="button" class="px-3 py-1 rounded-lg bg-dark-primary text-dark-on-primary text-xs font-semibold">Pair</button>
+        </div>
+        <p id="pair-msg" class="text-[11px] font-mono text-center text-status-connected" hidden>Paired with WIN11-PC!</p>
+      </div>
+    </main>
+
+    <!-- Bottom Nav -->
+    <nav class="sticky bottom-0 z-20 bg-dark-surface-container-lowest border-t border-dark-outline-variant px-4 py-2 grid grid-cols-4 gap-1">
+      <button type="button" data-nav="hub" class="m-nav flex flex-col items-center gap-0.5 text-dark-primary">
+        <span class="material-symbols-outlined text-lg">hub</span>
+        <span class="text-[11px] font-medium">Hub</span>
+      </button>
+      <button type="button" data-nav="files" class="m-nav flex flex-col items-center gap-0.5 text-dark-on-surface-variant">
+        <span class="material-symbols-outlined text-lg">folder_open</span>
+        <span class="text-[11px] font-medium">Files</span>
+      </button>
+      <button type="button" data-nav="queue" class="m-nav flex flex-col items-center gap-0.5 text-dark-on-surface-variant">
+        <span class="material-symbols-outlined text-lg">bolt</span>
+        <span class="text-[11px] font-medium">Queue</span>
+      </button>
+      <button type="button" data-nav="qr" class="m-nav flex flex-col items-center gap-0.5 text-dark-on-surface-variant">
+        <span class="material-symbols-outlined text-lg">qr_code_scanner</span>
+        <span class="text-[11px] font-medium">Scan QR</span>
+      </button>
+    </nav>
+  </div>
+
+  <script>
+    (function () {
+      const panels = document.querySelectorAll('.m-panel');
+      const navBtns = document.querySelectorAll('.m-nav');
+
+      function openTab(name) {
+        panels.forEach(p => p.id === 'tab-' + name ? p.removeAttribute('hidden') : p.setAttribute('hidden', ''));
+        navBtns.forEach(b => {
+          const active = b.getAttribute('data-nav') === name;
+          b.classList.toggle('text-dark-primary', active);
+          b.classList.toggle('text-dark-on-surface-variant', !active);
+        });
+      }
+
+      navBtns.forEach(b => b.addEventListener('click', () => openTab(b.getAttribute('data-nav'))));
+      document.querySelectorAll('[data-tab-jump]').forEach(b => b.addEventListener('click', () => openTab(b.getAttribute('data-tab-jump'))));
+
+      // Mode pills
+      const speedEl = document.getElementById('mobile-speed');
+      document.querySelectorAll('.m-mode-pill').forEach(pill => {
+        pill.addEventListener('click', () => {
+          document.querySelectorAll('.m-mode-pill').forEach(p => {
+            p.className = 'm-mode-pill shrink-0 px-3 py-1 rounded-full bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface-variant text-xs font-medium';
+          });
+          pill.className = 'm-mode-pill shrink-0 px-3 py-1 rounded-full bg-dark-primary text-dark-on-primary text-xs font-medium';
+          speedEl.textContent = pill.getAttribute('data-speed');
+        });
+      });
+
+      // Quick Send Selection
+      const selectedCats = new Set();
+      const sendLabel = document.getElementById('send-pc-label');
+      document.querySelectorAll('.pick-cat').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const cat = btn.getAttribute('data-cat-pick');
+          if (selectedCats.has(cat)) {
+            selectedCats.delete(cat);
+            btn.classList.remove('border-dark-primary', 'bg-dark-surface-container-high');
+          } else {
+            selectedCats.add(cat);
+            btn.classList.add('border-dark-primary', 'bg-dark-surface-container-high');
+          }
+          sendLabel.textContent = selectedCats.size ? `Send ${selectedCats.size} Selected to PC` : 'Send to Windows PC';
+        });
+      });
+
+      document.getElementById('send-pc-btn').addEventListener('click', () => {
+        sendLabel.textContent = 'Queued to Transfer!';
+        setTimeout(() => { openTab('queue'); sendLabel.textContent = selectedCats.size ? `Send ${selectedCats.size} Selected to PC` : 'Send to Windows PC'; }, 600);
+      });
+
+      document.querySelectorAll('.m-send-item').forEach(btn => {
+        btn.addEventListener('click', () => {
+          btn.textContent = 'Queued';
+          btn.classList.add('text-status-connected');
+        });
+      });
+
+      // Pause All
+      const pauseBtn = document.getElementById('m-pause-all');
+      const qStatus = document.getElementById('m-q-status');
+      let paused = false;
+      pauseBtn.addEventListener('click', () => {
+        paused = !paused;
+        pauseBtn.textContent = paused ? 'Resume All' : 'Pause All';
+        qStatus.textContent = paused ? 'Paused • 74%' : '74% • 142.8 MB/s';
+        qStatus.className = paused ? 'font-mono text-xs text-status-warning' : 'font-mono text-xs text-dark-primary';
+      });
+
+      // Switches + Hidden .files row toggle
+      document.querySelectorAll('[role="switch"]').forEach(sw => {
+        sw.addEventListener('click', () => {
+          const next = sw.getAttribute('aria-checked') !== 'true';
+          sw.setAttribute('aria-checked', String(next));
+          const thumb = sw.querySelector('span');
+          sw.classList.toggle('bg-dark-primary', next);
+          sw.classList.toggle('border-dark-primary', next);
+          sw.classList.toggle('bg-dark-surface-container-high', !next);
+          sw.classList.toggle('border-dark-outline-variant', !next);
+          if (sw.id === 'm-hidden-toggle') {
+            thumb.classList.toggle('translate-x-4', next);
+            thumb.classList.toggle('translate-x-0', !next);
+            document.getElementById('m-hidden-file-row').hidden = !next;
+          } else {
+            thumb.classList.toggle('translate-x-5', next);
+            thumb.classList.toggle('translate-x-0', !next);
+          }
+          thumb.classList.toggle('bg-dark-on-primary', next);
+          thumb.classList.toggle('bg-dark-on-surface-variant', !next);
+        });
+      });
+
+      // QR Flash & Manual Pairing
+      const flashBtn = document.getElementById('flash-btn');
+      const flashIcon = document.getElementById('flash-icon');
+      flashBtn.addEventListener('click', () => {
+        const next = flashBtn.getAttribute('aria-pressed') !== 'true';
+        flashBtn.setAttribute('aria-pressed', String(next));
+        flashIcon.textContent = next ? 'flashlight_on' : 'flashlight_off';
+        flashBtn.classList.toggle('bg-dark-primary', next);
+        flashBtn.classList.toggle('text-dark-on-primary', next);
+      });
+
+      document.getElementById('manual-code-btn').addEventListener('click', () => {
+        document.getElementById('manual-code-box').toggleAttribute('hidden');
+      });
+
+      document.getElementById('pair-submit-btn').addEventListener('click', () => {
+        const val = document.getElementById('pair-input').value.trim();
+        const msg = document.getElementById('pair-msg');
+        msg.hidden = false;
+        msg.textContent = val ? `Paired with WIN11-PC (${val})!` : 'Enter a 6-digit PIN first';
+      });
+    })();
+  </script>
+</body></html>

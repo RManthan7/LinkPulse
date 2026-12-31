@@ -1,0 +1,203 @@
+package com.linkpulse.app.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.linkpulse.app.theme.LinkPulseColors
+import com.linkpulse.app.ui.navigation.CompanionTab
+
+@Composable
+fun TopHeader(
+    pcName: String,
+    speedLabel: String,
+    onScanQrClick: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().background(LinkPulseColors.Surface)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(LinkPulseColors.Primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Hub,
+                        contentDescription = "LinkPulse",
+                        tint = LinkPulseColors.OnPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "LinkPulse",
+                        color = LinkPulseColors.OnSurface,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 16.sp
+                    )
+                    Text(
+                        text = "$pcName • Paired",
+                        color = LinkPulseColors.StatusConnected,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        lineHeight = 13.sp
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(LinkPulseColors.SurfaceContainerHigh)
+                        .border(1.dp, LinkPulseColors.OutlineVariant, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(LinkPulseColors.StatusConnected)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = speedLabel,
+                        color = LinkPulseColors.Primary,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(LinkPulseColors.SurfaceContainerLow)
+                        .border(1.dp, LinkPulseColors.OutlineVariant, CircleShape)
+                        .clickable(onClick = onScanQrClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.QrCodeScanner,
+                        contentDescription = "Scan QR",
+                        tint = LinkPulseColors.Primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = LinkPulseColors.OutlineVariant, thickness = 1.dp)
+    }
+}
+
+@Composable
+fun BottomNavBar(
+    activeTab: CompanionTab,
+    onSelect: (CompanionTab) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().background(LinkPulseColors.SurfaceContainerLowest)) {
+        HorizontalDivider(color = LinkPulseColors.OutlineVariant, thickness = 1.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceAround
+        ) {
+            CompanionTab.entries.forEach { tab ->
+                val active = tab == activeTab
+                val tint = if (active) LinkPulseColors.Primary else LinkPulseColors.OnSurfaceVariant
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelect(tab) }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = tint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = tab.label,
+                        color = tint,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LinkPulseSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    compact: Boolean = false,
+) {
+    val width = if (compact) 36.dp else 44.dp
+    val height = if (compact) 20.dp else 24.dp
+    val thumb = if (compact) 14.dp else 16.dp
+    val trackColor = if (checked) LinkPulseColors.Primary else LinkPulseColors.SurfaceContainerHigh
+    val borderColor = if (checked) LinkPulseColors.Primary else LinkPulseColors.OutlineVariant
+    val thumbColor = if (checked) LinkPulseColors.OnPrimary else LinkPulseColors.OnSurfaceVariant
+
+    Box(
+        modifier = Modifier
+            .width(width)
+            .height(height)
+            .clip(CircleShape)
+            .background(trackColor)
+            .border(1.dp, borderColor, CircleShape)
+            .clickable { onCheckedChange(!checked) }
+            .padding(2.dp),
+        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .size(thumb)
+                .clip(CircleShape)
+                .background(thumbColor)
+        )
+    }
+}

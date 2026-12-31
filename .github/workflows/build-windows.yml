@@ -1,0 +1,52 @@
+name: Build Windows App
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: pc-app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: pc-app/package-lock.json
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: pc-app/src-tauri
+
+      - name: Install frontend dependencies and Tauri CLI
+        run: npm install
+
+      - name: Verify Rust core tests
+        run: cargo test --manifest-path src-tauri/linkpulse-core/Cargo.toml
+
+      - name: Build Windows Desktop App (Tauri)
+        run: npx tauri build
+
+      - name: Upload LinkPulse Windows App (.exe / .msi)
+        uses: actions/upload-artifact@v4
+        with:
+          name: LinkPulse-Windows-App
+          path: |
+            pc-app/src-tauri/target/release/bundle/nsis/*.exe
+            pc-app/src-tauri/target/release/bundle/msi/*.msi
+            pc-app/src-tauri/target/release/linkpulse-pc.exe
+          if-no-files-found: error
