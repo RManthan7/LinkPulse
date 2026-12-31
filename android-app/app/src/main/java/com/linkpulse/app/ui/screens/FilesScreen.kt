@@ -265,20 +265,37 @@ fun FilesScreen(
                     color = LinkPulseColors.StatusWarning,
                     modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
-                if (needsRepair) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(LinkPulseColors.Primary)
-                            .clickable(onClick = onGoRepair)
+                            .background(LinkPulseColors.SurfaceContainerHigh)
+                            .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onRefresh)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = "Re-pair Now",
+                            text = "Retry",
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = LinkPulseColors.OnPrimary
+                            fontWeight = FontWeight.Medium,
+                            color = LinkPulseColors.OnSurface
                         )
+                    }
+                    if (needsRepair) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(LinkPulseColors.Primary)
+                                .clickable(onClick = onGoRepair)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Re-pair Now",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LinkPulseColors.OnPrimary
+                            )
+                        }
                     }
                 }
             }

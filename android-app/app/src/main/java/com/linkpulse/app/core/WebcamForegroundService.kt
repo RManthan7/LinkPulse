@@ -1,16 +1,19 @@
 package com.linkpulse.app.core
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import com.linkpulse.app.LinkPulseApp
 import com.linkpulse.app.MainActivity
@@ -23,6 +26,9 @@ import kotlinx.coroutines.cancel
 /**
  * Foreground Service keeping CameraX webcam & 48 kHz microphone streaming alive
  * even when the phone screen turns OFF. Holds a PARTIAL_WAKE_LOCK while active.
+ *
+ * Strictly checks runtime CAMERA / RECORD_AUDIO permissions before invoking
+ * `startForeground` so Android 14/15 (API 34/35) never throws SecurityException.
  */
 class WebcamForegroundService : LifecycleService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -50,20 +56,56 @@ class WebcamForegroundService : LifecycleService() {
                 val webcamPort = intent.getIntExtra(EXTRA_WEBCAM_PORT, 47780)
                 val lens = intent.getStringExtra(EXTRA_LENS) ?: "rear"
                 val resolution = intent.getStringExtra(EXTRA_RES) ?: "720p"
-                val micEnabled = intent.getBooleanExtra(EXTRA_MIC, true)
+                val wantMic = intent.getBooleanExtra(EXTRA_MIC, true)
 
-                val notif = buildNotification("Streaming $resolution $lens camera to $name")
+                val hasCamera = ContextCompat.checkSelfPermission(
+                    this, Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                val hasMic = wantMic && ContextCompat.checkSelfPermission(
+                    this, Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+
+                if (!hasCamera && !hasMic) {
+                    app.repository.updateWebcamStatus("Grant Camera / Mic permission in Hub first")
+                    app.repository.onWebcamServiceStopped()
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+
+                val notifText = when {
+                    hasCamera && hasMic -> "Streaming $resolution $lens camera + mic to $name"
+                    hasCamera -> "Streaming $resolution $lens camera to $name (mic denied)"
+                    else -> "Streaming 48 kHz microphone to $name"
+                }
+                val notif = buildNotification(notifText)
+
                 val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    var t = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-                    if (micEnabled) t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    var t = 0
+                    if (hasCamera) t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                    if (hasMic) t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                     t
                 } else 0
 
-                ServiceCompat.startForeground(this, NOTIF_ID, notif, serviceType)
+                val startedFg = runCatching {
+                    ServiceCompat.startForeground(this, NOTIF_ID, notif, serviceType)
+                }.onFailure { err ->
+                    app.repository.updateWebcamStatus("Foreground error: ${err.message}")
+                    app.repository.onWebcamServiceStopped()
+                    stopSelf()
+                }.isSuccess
+                if (!startedFg) return START_NOT_STICKY
+
                 acquireWakeLock()
 
                 val pc = PairedPc(name = name, host = host, webcamPort = webcamPort, paired = true, online = true)
-                streamer.start(pc, lens, resolution, micEnabled, this) { msg ->
+                streamer.start(
+                    pc = pc,
+                    lens = lens,
+                    resolution = resolution,
+                    cameraEnabled = hasCamera,
+                    micEnabled = hasMic,
+                    lifecycleOwner = this
+                ) { msg ->
                     app.repository.updateWebcamStatus(msg)
                 }
             }
@@ -172,7 +214,7 @@ class WebcamForegroundService : LifecycleService() {
             val intent = Intent(context, WebcamForegroundService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 }

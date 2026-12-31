@@ -1,7 +1,10 @@
 package com.linkpulse.app
 
 import android.os.Bundle
+import android.os.Environment
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,16 +37,50 @@ import com.linkpulse.app.ui.screens.HubScreen
 import com.linkpulse.app.ui.screens.QueueScreen
 import com.linkpulse.app.ui.screens.RemoteScreen
 import com.linkpulse.app.ui.screens.ScanQrScreen
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val repo = (application as LinkPulseApp).repository
+        val storageRoot = Environment.getExternalStorageDirectory().absolutePath
 
         setContent {
             LinkPulseTheme {
                 val state by repo.uiState.collectAsState()
                 var activeTab by remember { mutableStateOf(CompanionTab.HUB) }
+                var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
+                BackHandler {
+                    when {
+                        activeTab == CompanionTab.FILES && state.filesSource == FilesSource.PC && !state.pcParentPath.isNullOrBlank() -> {
+                            repo.navigateToDirectory(state.pcParentPath!!)
+                        }
+                        activeTab == CompanionTab.FILES && state.filesSource == FilesSource.PHONE && state.activeCategory != null -> {
+                            repo.refreshFiles(null)
+                        }
+                        activeTab == CompanionTab.FILES && state.filesSource == FilesSource.PHONE && state.currentPath != storageRoot -> {
+                            val parent = File(state.currentPath).parentFile?.absolutePath
+                            if (parent != null && parent.length >= storageRoot.length) {
+                                repo.navigateToDirectory(parent)
+                            } else {
+                                activeTab = CompanionTab.HUB
+                            }
+                        }
+                        activeTab != CompanionTab.HUB -> {
+                            activeTab = CompanionTab.HUB
+                        }
+                        else -> {
+                            val now = System.currentTimeMillis()
+                            if (now - lastBackPressMs < 2000L) {
+                                finish()
+                            } else {
+                                lastBackPressMs = now
+                                Toast.makeText(this@MainActivity, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
 
                 Column(
                     modifier = Modifier

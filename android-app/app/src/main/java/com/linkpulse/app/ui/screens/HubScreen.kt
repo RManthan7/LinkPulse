@@ -82,8 +82,16 @@ fun HubScreen(
     val camMicLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { perms ->
-        if (perms[Manifest.permission.CAMERA] == true) {
+        val camOk = perms[Manifest.permission.CAMERA] == true
+        val micOk = perms[Manifest.permission.RECORD_AUDIO] == true
+        if (camOk || micOk) {
             onToggleWebcam(true)
+        } else {
+            android.widget.Toast.makeText(
+                context,
+                "Allow Camera or Mic permission to stream webcam",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
         }
     }
     val activeTransfer = state.queue.firstOrNull()
@@ -302,6 +310,7 @@ fun HubScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize()
                 .clip(RoundedCornerShape(16.dp))
                 .background(LinkPulseColors.SurfaceContainerLow)
                 .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(16.dp))

@@ -117,7 +117,14 @@ export const App: React.FC = () => {
             />
           )}
 
-          {store.activeView === 'remote' && <RemoteView />}
+          {store.activeView === 'remote' && (
+            <RemoteView
+              device={store.activeDevice}
+              mode={store.mode}
+              latencyMs={store.latencyMs}
+              onJumpMirror={() => store.setActiveView('mirror')}
+            />
+          )}
 
           {store.activeView === 'ai' && (
             <AiView

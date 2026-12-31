@@ -1,24 +1,49 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
+  Camera,
   Clipboard,
+  Home,
   Keyboard,
   Lock,
+  MonitorSmartphone,
   Moon,
   MousePointer,
   PlayCircle,
   ShieldCheck,
+  Volume1,
+  Volume2,
+  Wifi,
 } from 'lucide-react';
-import { fetchRemoteStats, isTauriRuntime } from '../lib/api';
+import { fetchRemoteStats, isTauriRuntime, sendDeviceControl } from '../lib/api';
+import { MODE_LABELS, type ConnectionMode, type DeviceInfo } from '../types';
 
-export const RemoteView: React.FC = () => {
+interface RemoteViewProps {
+  device: DeviceInfo | null;
+  mode: ConnectionMode;
+  latencyMs: number | null;
+  onJumpMirror: () => void;
+}
+
+export const RemoteView: React.FC<RemoteViewProps> = ({
+  device,
+  mode,
+  latencyMs,
+  onJumpMirror,
+}) => {
   const [packets, setPackets] = useState(0);
+  const [lastEventMs, setLastEventMs] = useState(0);
+  const [ctrlMsg, setCtrlMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const poll = () => {
       fetchRemoteStats()
         .then((s) => {
-          if (s) setPackets(s.packetsReceived);
+          if (s) {
+            setPackets(s.packetsReceived);
+            setLastEventMs(s.lastEventMs);
+          }
         })
         .catch(() => {});
     };
@@ -27,21 +52,126 @@ export const RemoteView: React.FC = () => {
     return () => window.clearInterval(t);
   }, []);
 
+  const routeTarget =
+    mode === 'usb'
+      ? '127.0.0.1:47781 (USB ADB reverse)'
+      : mode === 'internet'
+        ? 'Encrypted HTTPS Tunnel'
+        : device
+          ? `${device.host}:47781 (${MODE_LABELS[mode]})`
+          : `0.0.0.0:47781 (${MODE_LABELS[mode]})`;
+
+  const trackpadActive = lastEventMs > 0 && Date.now() - lastEventMs < 15_000;
+
+  const handlePhoneControl = async (action: string) => {
+    if (!device || !isTauriRuntime()) {
+      setCtrlMsg('Pair & connect a phone in the desktop app first.');
+      return;
+    }
+    try {
+      const msg = await sendDeviceControl(device.id, action);
+      setCtrlMsg(msg);
+    } catch (err) {
+      setCtrlMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <section className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-headline text-2xl font-semibold tracking-tight">PC Remote</h1>
           <p className="text-sm text-dark-on-surface-variant">
-            Zero-lag 60Hz laptop trackpad, full keyboard, clipboard sync, media &amp; power controls
+            Bidirectional control: Phone → PC (60Hz trackpad/keyboard) &amp; PC → Phone (Scrcpy/ADB)
           </p>
         </div>
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-status-connected/15 border border-status-connected/40 text-xs font-mono text-status-connected">
+        <span
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-mono ${
+            trackpadActive
+              ? 'bg-status-connected/15 border-status-connected/40 text-status-connected'
+              : 'bg-dark-surface-container-low border-dark-outline-variant text-dark-on-surface-variant'
+          }`}
+        >
           <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-          <span>UDP/TCP :47781 Active</span>
+          <span>{trackpadActive ? 'Trackpad Live' : 'UDP/TCP :47781 Armed'}</span>
         </span>
       </div>
 
+      {/* Active Route & Live Trackpad Status */}
+      <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-dark-surface-container-high flex items-center justify-center shrink-0">
+            <Wifi className="w-4 h-4 text-dark-primary" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs text-dark-on-surface-variant">Active Connection Route</p>
+            <p className="font-mono text-xs sm:text-sm text-dark-on-surface truncate">
+              {routeTarget}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+          <span className="px-2.5 py-1 rounded-md bg-dark-surface-container-lowest border border-dark-outline-variant text-dark-primary tabular-nums">
+            RTT: {latencyMs !== null ? `${latencyMs} ms` : '—'}
+          </span>
+          <span className="px-2.5 py-1 rounded-md bg-dark-surface-container-lowest border border-dark-outline-variant text-dark-on-surface tabular-nums">
+            Packets: {packets}
+          </span>
+        </div>
+      </div>
+
+      {/* PC -> Phone Quick Control Card */}
+      <div className="rounded-xl bg-dark-surface-container-low border border-dark-primary/35 p-5 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <MonitorSmartphone className="w-5 h-5 text-dark-primary shrink-0" />
+            <div>
+              <h2 className="text-sm font-semibold">PC → Phone Control (Mouse &amp; Keyboard)</h2>
+              <p className="text-xs text-dark-on-surface-variant">
+                {device
+                  ? `Target: ${device.name} (${device.adbSerial ?? `${device.host}:5555`})`
+                  : 'Pair a phone via USB or Wi-Fi ADB to control it from PC'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onJumpMirror}
+            className="px-4 py-1.5 rounded-lg bg-dark-primary text-dark-on-primary text-xs font-semibold"
+          >
+            Open Scrcpy Mirror
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {[
+            { label: 'Back', Icon: ArrowLeft, action: 'back' },
+            { label: 'Home', Icon: Home, action: 'home' },
+            { label: 'Screenshot', Icon: Camera, action: 'screenshot' },
+            { label: 'Vol +', Icon: Volume2, action: 'vol_up' },
+            { label: 'Vol −', Icon: Volume1, action: 'vol_down' },
+          ].map(({ label, Icon, action }) => (
+            <button
+              key={action}
+              type="button"
+              disabled={!device}
+              onClick={() => handlePhoneControl(action)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dark-surface-container border border-dark-outline-variant hover:border-dark-primary disabled:opacity-40 text-xs font-medium"
+            >
+              <Icon className="w-3.5 h-3.5 text-dark-primary shrink-0" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        {ctrlMsg && (
+          <p className="font-mono text-[11px] text-dark-primary bg-dark-surface-container-lowest border border-dark-outline-variant rounded-lg px-3 py-1.5">
+            {ctrlMsg}
+          </p>
+        )}
+      </div>
+
+      {/* Phone -> PC Feature Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {[
           {
@@ -52,7 +182,7 @@ export const RemoteView: React.FC = () => {
           {
             label: 'Remote Keyboard & Actions',
             Icon: Keyboard,
-            desc: 'Ctrl+C/V/X/Z/A, Backspace, Enter, Esc, Alt+Tab, Win+D, and full Unicode Type Text via Win32 SendInput.',
+            desc: 'Ctrl+C/V/X/Z/A, Backspace, Enter, Esc, Alt+Tab, Win+D, and Unicode Type Text via Win32 SendInput.',
           },
           {
             label: 'Two-Way Clipboard Sync',
@@ -77,7 +207,7 @@ export const RemoteView: React.FC = () => {
         ].map(({ label, Icon, desc }) => (
           <div
             key={label}
-            className="p-5 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant flex flex-col items-start gap-2.5"
+            className="card-smooth p-5 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant flex flex-col items-start gap-2.5"
           >
             <div className="w-10 h-10 rounded-xl bg-dark-surface-container-high border border-dark-outline-variant/70 flex items-center justify-center">
               <Icon className="w-5 h-5 text-dark-primary" />
@@ -86,15 +216,6 @@ export const RemoteView: React.FC = () => {
             <span className="text-xs text-dark-on-surface-variant leading-relaxed">{desc}</span>
           </div>
         ))}
-      </div>
-
-      <div className="rounded-xl bg-dark-surface-container-lowest border border-dark-outline-variant p-4 text-xs font-mono text-dark-on-surface-variant flex flex-wrap items-center justify-between gap-2">
-        <span>
-          Endpoints: <span className="text-dark-primary">UDP/TCP :47781</span> •{' '}
-          <span className="text-dark-primary">POST /api/remote</span> •{' '}
-          <span className="text-dark-primary">GET/POST /api/clipboard</span> (Token required)
-        </span>
-        <span className="text-dark-on-surface tabular-nums">Packets received: {packets}</span>
       </div>
     </section>
   );

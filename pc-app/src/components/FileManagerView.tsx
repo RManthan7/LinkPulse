@@ -268,8 +268,24 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
       </div>
 
       {error && (
-        <div className="rounded-xl bg-status-warning/10 border border-status-warning/40 px-4 py-3 text-xs font-mono text-status-warning">
-          {error}
+        <div className="rounded-xl bg-status-warning/10 border border-status-warning/40 px-4 py-3 text-xs font-mono text-status-warning flex flex-wrap items-center justify-between gap-2">
+          <span className="break-words min-w-0 flex-1">{error}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="px-2.5 py-1 rounded bg-dark-surface-container-high border border-dark-outline-variant text-dark-on-surface text-[11px] font-medium"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={onGoPair}
+              className="px-2.5 py-1 rounded bg-dark-primary text-dark-on-primary text-[11px] font-semibold"
+            >
+              Re-pair
+            </button>
+          </div>
         </div>
       )}
 

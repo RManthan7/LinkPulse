@@ -11,6 +11,7 @@ import android.os.Build
 import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -29,17 +30,20 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Low-latency raw binary JPEG + 48 kHz mono PCM16 streamer tuned for 20-30 fps.
- * Uses `OUTPUT_IMAGE_FORMAT_RGBA_8888` + `toBitmap()` (stride-safe on Xiaomi/Redmi)
- * with a reused ByteArrayOutputStream on a dedicated encoder thread (zero GC churn).
+ * - Generation counter prevents stale async `unbindAll()` from killing a fresh start().
+ * - Strict `rowStride`/`pixelStride`-aware RGBA converter fallback when `toBitmap()` fails.
+ * - Reused ByteArrayOutputStream on a dedicated encoder thread (zero GC churn).
  */
 class WebcamMicStreamer(
     private val context: Context,
     private val scope: CoroutineScope,
 ) {
     private val running = AtomicBoolean(false)
+    private val generation = AtomicInteger(0)
     private var streamJob: Job? = null
     private var audioJob: Job? = null
     private var socket: Socket? = null
@@ -61,19 +65,27 @@ class WebcamMicStreamer(
         pc: PairedPc,
         lens: String,
         resolution: String,
-        micEnabled: Boolean,
+        cameraEnabled: Boolean = true,
+        micEnabled: Boolean = true,
         lifecycleOwner: LifecycleOwner,
         onStatus: (String) -> Unit,
     ) {
-        stop()
+        val myGen = generation.incrementAndGet()
+        stopInternal(unbindCamera = false)
         running.set(true)
+
         streamJob = scope.launch(Dispatchers.IO) {
             runCatching {
+                onStatus("Connecting to ${pc.host}:${pc.webcamPort}...")
                 val sock = Socket()
                 sock.tcpNoDelay = true
                 sock.sendBufferSize = 256 * 1024
                 sock.connect(InetSocketAddress(pc.host, pc.webcamPort), 5000)
                 sock.soTimeout = 10_000
+                if (generation.get() != myGen) {
+                    runCatching { sock.close() }
+                    return@launch
+                }
                 socket = sock
                 output = DataOutputStream(sock.getOutputStream())
 
@@ -86,33 +98,70 @@ class WebcamMicStreamer(
                     .toByteArray(Charsets.UTF_8)
                 sendFrame(FRAME_META_JSON, hello, hello.size)
 
-                launch(Dispatchers.Main) {
-                    bindCameraX(lifecycleOwner, lens, resolution, onStatus)
+                if (cameraEnabled) {
+                    launch(Dispatchers.Main) {
+                        if (generation.get() == myGen) {
+                            bindCameraX(lifecycleOwner, lens, resolution, myGen, onStatus)
+                        }
+                    }
                 }
                 if (micEnabled) {
-                    startAudio48k()
+                    startAudio48k(myGen)
                 }
                 val resLabel = if (resolution == "1080p") "720p HD" else "640x480"
-                onStatus("Live $resLabel $lens → ${pc.host}:${pc.webcamPort}")
+                val kind = when {
+                    cameraEnabled && micEnabled -> "$resLabel $lens + mic"
+                    cameraEnabled -> "$resLabel $lens"
+                    else -> "48 kHz mic"
+                }
+                onStatus("Live $kind → ${pc.host}:${pc.webcamPort}")
             }.onFailure { err ->
-                running.set(false)
-                onStatus("Stream error: ${err.message}")
+                if (generation.get() == myGen) {
+                    running.set(false)
+                    onStatus("Stream error (${pc.host}:${pc.webcamPort}): ${err.message}")
+                }
             }
         }
+    }
+
+    private fun rgbaProxyToBitmap(proxy: ImageProxy): Bitmap? {
+        runCatching { return proxy.toBitmap() }
+        // Strict rowStride / pixelStride-aware RGBA_8888 fallback (safe on Xiaomi/Redmi)
+        return runCatching {
+            val plane = proxy.planes.firstOrNull() ?: return null
+            val buffer = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val w = proxy.width
+            val h = proxy.height
+            val rowPadding = rowStride - pixelStride * w
+            val strideWidth = w + (rowPadding / pixelStride.coerceAtLeast(1))
+            val bmp = Bitmap.createBitmap(strideWidth, h, Bitmap.Config.ARGB_8888)
+            buffer.rewind()
+            bmp.copyPixelsFromBuffer(buffer)
+            if (strideWidth != w) {
+                val cropped = Bitmap.createBitmap(bmp, 0, 0, w, h)
+                bmp.recycle()
+                cropped
+            } else {
+                bmp
+            }
+        }.getOrNull()
     }
 
     private fun bindCameraX(
         lifecycleOwner: LifecycleOwner,
         lens: String,
         resolution: String,
+        myGen: Int,
         onStatus: (String) -> Unit,
     ) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            if (generation.get() != myGen || !running.get()) return@addListener
             runCatching {
                 val provider = future.get()
                 cameraProvider = provider
-                // Default fast 640x480 (smooth 25-30 fps); optional 1280x720 HD
                 val targetSize = if (resolution == "1080p") Size(1280, 720) else Size(640, 480)
                 val selector = if (lens == "front") {
                     CameraSelector.DEFAULT_FRONT_CAMERA
@@ -127,7 +176,6 @@ class WebcamMicStreamer(
                     .build()
 
                 val isFront = lens == "front"
-                // JPEG quality 58 (fast 640x480) / 64 (HD) for smooth high-fps TCP streaming
                 val jpegQuality = if (resolution == "1080p") 64 else 58
 
                 val analysis = ImageAnalysis.Builder()
@@ -140,14 +188,13 @@ class WebcamMicStreamer(
                         val encoding = AtomicBoolean(false)
                         ia.setAnalyzer(cameraExecutor) { proxy ->
                             val now = System.currentTimeMillis()
-                            // ~30 fps cap (30 ms spacing); immediately drop if previous frame is still encoding
-                            if (!running.get() || now - lastSentMs < 30L || !encoding.compareAndSet(false, true)) {
+                            if (!running.get() || generation.get() != myGen || now - lastSentMs < 30L || !encoding.compareAndSet(false, true)) {
                                 proxy.close()
                                 return@setAnalyzer
                             }
                             lastSentMs = now
                             val rotation = proxy.imageInfo.rotationDegrees
-                            val rawBitmap = runCatching { proxy.toBitmap() }.getOrNull()
+                            val rawBitmap = rgbaProxyToBitmap(proxy)
                             proxy.close()
 
                             if (rawBitmap == null) {
@@ -172,7 +219,7 @@ class WebcamMicStreamer(
                                     jpegBuffer.reset()
                                     finalBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, jpegBuffer)
                                     val data = jpegBuffer.toByteArray()
-                                    if (running.get() && data.isNotEmpty()) {
+                                    if (running.get() && generation.get() == myGen && data.isNotEmpty()) {
                                         runCatching { sendFrame(FRAME_VIDEO_JPEG, data, data.size) }
                                     }
                                 } finally {
@@ -192,7 +239,7 @@ class WebcamMicStreamer(
     }
 
     @SuppressLint("MissingPermission")
-    private fun startAudio48k() {
+    private fun startAudio48k(myGen: Int) {
         audioJob = scope.launch(Dispatchers.IO) {
             runCatching {
                 val sampleRate = 48_000
@@ -212,7 +259,7 @@ class WebcamMicStreamer(
                 audioRecord = rec
                 rec.startRecording()
                 val buf = ByteArray(3840)
-                while (isActive && running.get()) {
+                while (isActive && running.get() && generation.get() == myGen) {
                     val read = rec.read(buf, 0, buf.size)
                     if (read > 0) {
                         sendFrame(FRAME_AUDIO_PCM, buf, read)
@@ -231,7 +278,7 @@ class WebcamMicStreamer(
         dos.flush()
     }
 
-    fun stop() {
+    private fun stopInternal(unbindCamera: Boolean) {
         running.set(false)
         audioJob?.cancel()
         audioJob = null
@@ -239,14 +286,26 @@ class WebcamMicStreamer(
         streamJob = null
         runCatching { audioRecord?.stop(); audioRecord?.release() }
         audioRecord = null
-        cameraProvider?.let { prov ->
-            ContextCompat.getMainExecutor(context).execute {
-                runCatching { prov.unbindAll() }
+        if (unbindCamera) {
+            val prov = cameraProvider
+            cameraProvider = null
+            if (prov != null) {
+                val capturedGen = generation.get()
+                ContextCompat.getMainExecutor(context).execute {
+                    if (generation.get() == capturedGen) {
+                        runCatching { prov.unbindAll() }
+                    }
+                }
             }
         }
         runCatching { output?.close() }
         runCatching { socket?.close() }
         output = null
         socket = null
+    }
+
+    fun stop() {
+        generation.incrementAndGet()
+        stopInternal(unbindCamera = true)
     }
 }

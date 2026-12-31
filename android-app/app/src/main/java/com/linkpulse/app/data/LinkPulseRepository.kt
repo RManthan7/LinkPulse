@@ -125,10 +125,11 @@ class LinkPulseRepository(private val context: Context) {
 
     private val server = TransferServer(context, scope) { enabled, lens, res, mic ->
         if (enabled) {
+            val st = _uiState.value
+            val pc = st.pairedPc
             _uiState.update { it.copy(webcamMicEnabled = true, webcamLens = lens, webcamResolution = res) }
-            val pc = _uiState.value.pairedPc
             if (pc != null) {
-                WebcamForegroundService.start(context, pc, lens, res, mic)
+                WebcamForegroundService.start(context, targetPcForMode(pc, st.mode), lens, res, mic)
             }
         } else {
             WebcamForegroundService.stop(context)
@@ -191,7 +192,7 @@ class LinkPulseRepository(private val context: Context) {
     }
 
     private fun targetPcForMode(pc: PairedPc, mode: ConnectionMode): PairedPc =
-        if (mode == ConnectionMode.USB) pc.copy(host = "127.0.0.1") else pc
+        if (mode == ConnectionMode.USB) pc.copy(host = "127.0.0.1", httpPort = pc.usbPort) else pc
 
     fun refreshPcFiles(path: String = "") {
         val pc = _uiState.value.pairedPc ?: run {
@@ -324,8 +325,9 @@ class LinkPulseRepository(private val context: Context) {
             state = TransferState.RUNNING
         )
         _uiState.update { it.copy(queue = listOf(task) + it.queue) }
+        val routePc = targetPcForMode(pc, _uiState.value.mode)
         scope.launch {
-            val res = transferEngine.downloadFile(pc, entry.absolutePath, entry.name, entry.sizeBytes, txId) { got, total, speed ->
+            val res = transferEngine.downloadFile(routePc, entry.absolutePath, entry.name, entry.sizeBytes, txId) { got, total, speed ->
                 _uiState.update { st ->
                     st.copy(queue = st.queue.map { q ->
                         if (q.id == txId) q.copy(transferredBytes = got, totalBytes = total, speedMbps = speed, state = TransferState.RUNNING) else q
@@ -365,8 +367,9 @@ class LinkPulseRepository(private val context: Context) {
                 queue = listOf(task) + st.queue
             )
         }
+        val routePc = targetPcForMode(pc, _uiState.value.mode)
         scope.launch {
-            val res = transferEngine.uploadFile(pc, File(entry.absolutePath), txId) { sent, total, speed ->
+            val res = transferEngine.uploadFile(routePc, File(entry.absolutePath), txId) { sent, total, speed ->
                 _uiState.update { st ->
                     st.copy(queue = st.queue.map { q ->
                         if (q.id == txId) q.copy(transferredBytes = sent, totalBytes = total, speedMbps = speed, state = TransferState.RUNNING) else q
@@ -455,8 +458,9 @@ class LinkPulseRepository(private val context: Context) {
         val st = _uiState.value
         val pc = st.pairedPc
         if (enabled && pc != null) {
-            _uiState.update { it.copy(webcamMicEnabled = true, webcamStatus = "Starting Foreground Service...") }
-            WebcamForegroundService.start(context, pc, st.webcamLens, st.webcamResolution, true)
+            val target = targetPcForMode(pc, st.mode)
+            _uiState.update { it.copy(webcamMicEnabled = true, webcamStatus = "Starting Foreground Service (${target.host}:${target.webcamPort})...") }
+            WebcamForegroundService.start(context, target, st.webcamLens, st.webcamResolution, true)
         } else {
             WebcamForegroundService.stop(context)
             _uiState.update {

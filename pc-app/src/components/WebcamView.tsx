@@ -121,6 +121,7 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
               <img
                 src={mjpegUrl}
                 alt={`Live camera feed from ${device.name}`}
+                onError={() => setStreamKey((k) => k + 1)}
                 className="w-full h-full object-contain bg-black"
               />
             ) : (
@@ -130,8 +131,15 @@ export const WebcamView: React.FC<WebcamViewProps> = ({ device, onGoPair }) => {
                   No live video received on TCP :47780
                 </p>
                 <p className="text-xs font-mono text-dark-on-surface-variant/75">
-                  Enable Webcam &amp; Mic on {device.name} or toggle below
+                  Route: {device.mode === 'usb' ? 'USB 127.0.0.1:47780' : `${device.host}:47780`} • Enable Webcam &amp; Mic on {device.name}
                 </p>
+                <button
+                  type="button"
+                  onClick={() => pushConfig(true, micEnabled, lens, resolution)}
+                  className="mt-1 px-3 py-1 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary text-xs font-medium text-dark-primary"
+                >
+                  Retry Stream
+                </button>
               </div>
             )}
           </div>
