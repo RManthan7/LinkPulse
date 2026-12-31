@@ -292,6 +292,47 @@ fn cancel_all_transfers(state: State<'_, AppState>) -> Vec<TransferItem> {
 }
 
 #[tauri::command]
+async fn set_connection_mode(
+    device_id: String,
+    mode: String,
+    state: State<'_, AppState>,
+) -> Result<DeviceInfo, String> {
+    let Some(mut dev) = state.engine.store.get(&device_id) else {
+        return Err("No paired device selected".to_string());
+    };
+    match mode.to_lowercase().as_str() {
+        "usb" => {
+            let serial = if let Some(s) = dev.adb_serial.clone() {
+                s
+            } else {
+                let usb = linkpulse_core::adb::scan_usb_device_infos_with_force(true).await;
+                usb.into_iter()
+                    .find_map(|d| d.adb_serial)
+                    .ok_or_else(|| "No USB ADB device detected. Plug in USB cable and enable USB Debugging.".to_string())?
+            };
+            setup_usb_tunnels(&serial).await?;
+            dev.adb_serial = Some(serial);
+            dev.host = "127.0.0.1".to_string();
+            dev.port = TRANSFER_HTTP_PORT;
+            dev.mode = linkpulse_core::protocol::ConnectionMode::Usb;
+            dev.online = true;
+        }
+        "hotspot" => {
+            dev.mode = linkpulse_core::protocol::ConnectionMode::Hotspot;
+        }
+        "internet" => {
+            dev.mode = linkpulse_core::protocol::ConnectionMode::Internet;
+        }
+        _ => {
+            dev.mode = linkpulse_core::protocol::ConnectionMode::Wifi;
+        }
+    }
+    dev.last_seen_ms = now_ms();
+    state.engine.store.upsert(dev.clone());
+    Ok(dev)
+}
+
+#[tauri::command]
 fn start_scrcpy(
     device_id: String,
     preset: String,
@@ -302,10 +343,15 @@ fn start_scrcpy(
     let Some(dev) = state.engine.store.get(&device_id) else {
         return Err("Pair and select a device first".to_string());
     };
-    let serial = dev
-        .adb_serial
-        .clone()
-        .unwrap_or_else(|| format!("{}:5555", dev.host));
+    let serial = if let Some(usb_serial) = dev.adb_serial.clone().filter(|s| !s.trim().is_empty()) {
+        // USB device or connected Wi-Fi ADB serial — target directly, never force ip:5555!
+        usb_serial
+    } else if dev.mode == linkpulse_core::protocol::ConnectionMode::Usb {
+        return Err("USB device selected but ADB serial not ready. Enable USB Debugging and click Check Paths.".to_string());
+    } else {
+        // Wi-Fi / Hotspot device — only use ip:5555 after adb connect <ip>:5555
+        format!("{}:5555", dev.host)
+    };
     state.engine.modules.scrcpy.start_for_device_ext(
         &dev.id,
         &serial,
@@ -558,6 +604,7 @@ pub fn run() {
             start_scrcpy,
             stop_scrcpy,
             get_scrcpy_status,
+            set_connection_mode,
             connect_wifi_adb,
             list_phone_apps,
             install_cli_tools,

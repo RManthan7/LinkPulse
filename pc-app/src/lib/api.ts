@@ -109,6 +109,11 @@ export async function connectUsbDevice(serial: string): Promise<DeviceInfo> {
   return mapDevice(raw);
 }
 
+export async function switchConnectionMode(deviceId: string, mode: DeviceInfo['mode']): Promise<DeviceInfo> {
+  const raw = await tauriInvoke<RawDeviceInfo>('set_connection_mode', { deviceId, mode });
+  return mapDevice(raw);
+}
+
 export async function removePairedDevice(deviceId: string): Promise<boolean> {
   if (!isTauriRuntime()) return true;
   return tauriInvoke<boolean>('remove_device', { deviceId });

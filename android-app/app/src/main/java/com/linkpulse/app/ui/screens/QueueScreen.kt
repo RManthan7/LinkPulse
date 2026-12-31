@@ -1,5 +1,6 @@
 package com.linkpulse.app.ui.screens
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,7 +48,7 @@ fun QueueScreen(
     val hasCompleted = state.queue.any { it.state == TransferState.COMPLETED || it.state == TransferState.FAILED }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().animateContentSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(

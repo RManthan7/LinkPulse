@@ -83,8 +83,17 @@ impl LinkPulseEngine {
         let discovered = self.discovery.discovered_devices();
         let usb = adb::scan_usb_device_infos_with_force(force_usb_scan).await;
         for live in discovered.into_iter().chain(usb.into_iter()) {
+            if live.mode == protocol::ConnectionMode::Usb {
+                if let Some(serial) = live.adb_serial.as_deref() {
+                    let _ = adb::setup_usb_tunnels(serial).await;
+                }
+            }
             if let Some(mut saved) = self.store.get(&live.id) {
-                saved.host = live.host;
+                saved.host = if live.mode == protocol::ConnectionMode::Usb {
+                    "127.0.0.1".to_string()
+                } else {
+                    live.host
+                };
                 saved.port = live.port;
                 saved.mode = live.mode;
                 saved.adb_serial = live.adb_serial.or(saved.adb_serial);
@@ -394,5 +403,37 @@ mod tests {
         let loaded = store.load_settings();
         assert_eq!(loaded.tunnel_url.as_deref(), Some("https://pc.tailnet.ts.net"));
         assert!(loaded.tunnel_enabled);
+    }
+
+    #[test]
+    fn pairing_token_persists_across_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("devices.json");
+        let store1 = DeviceStore::new(path.clone());
+        let pm1 = PairingManager::new("PC", TRANSFER_HTTP_PORT, store1);
+        let pin = pm1.current_pin();
+        let res = pm1.handle_pair_request(
+            PairRequest {
+                pin,
+                device_id: "phone-1".into(),
+                device_name: "Redmi".into(),
+                platform: "android".into(),
+                battery_pct: None,
+                free_bytes: None,
+                total_bytes: None,
+                adb_serial: None,
+            },
+            "192.168.43.1".into(),
+        );
+        assert!(res.paired);
+        let qr1 = pm1.build_qr_payload("192.168.43.10".into()).token;
+
+        // Simulate PC restart
+        let store2 = DeviceStore::new(path);
+        let pm2 = PairingManager::new("PC", TRANSFER_HTTP_PORT, store2);
+        assert!(pm2.is_valid_token(&res.session_token));
+        assert!(pm2.is_valid_token(&qr1));
+        assert!(pairing::is_hotspot_ip("192.168.43.1"));
+        assert!(pairing::is_hotspot_ip("172.20.10.2"));
     }
 }

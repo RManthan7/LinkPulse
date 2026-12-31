@@ -65,7 +65,7 @@ impl DiscoveryService {
             return;
         }
         let host = addr.ip().to_string();
-        let mode = if host.starts_with("192.168.43.") || host.starts_with("192.168.137.") {
+        let mode = if crate::pairing::is_hotspot_ip(&host) {
             ConnectionMode::Hotspot
         } else {
             ConnectionMode::Wifi

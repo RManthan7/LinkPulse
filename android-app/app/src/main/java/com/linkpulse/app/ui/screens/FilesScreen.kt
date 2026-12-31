@@ -72,6 +72,7 @@ fun FilesScreen(
     onToggleSelectFile: (String) -> Unit,
     onSendSelected: () -> Unit,
     onSendFile: (FileEntry) -> Unit,
+    onGoRepair: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isPc = state.filesSource == FilesSource.PC
@@ -245,18 +246,42 @@ fun FilesScreen(
         }
 
         if (isPc && state.pcFilesError != null) {
-            Text(
-                text = state.pcFilesError,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                color = LinkPulseColors.StatusWarning,
+            val needsRepair = state.pcFilesError.contains("token", ignoreCase = true) ||
+                state.pcFilesError.contains("re-pair", ignoreCase = true)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(LinkPulseColors.StatusWarning.copy(alpha = 0.1f))
                     .border(1.dp, LinkPulseColors.StatusWarning.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                    .padding(10.dp)
-            )
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = state.pcFilesError,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = LinkPulseColors.StatusWarning,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                if (needsRepair) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(LinkPulseColors.Primary)
+                            .clickable(onClick = onGoRepair)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Re-pair Now",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LinkPulseColors.OnPrimary
+                        )
+                    }
+                }
+            }
         }
 
         // Multi-select action bar

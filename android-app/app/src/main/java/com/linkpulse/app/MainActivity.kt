@@ -3,10 +3,18 @@ package com.linkpulse.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -41,6 +49,7 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .background(LinkPulseColors.Surface)
                         .safeDrawingPadding()
+                        .imePadding()
                 ) {
                     TopHeader(
                         pairedPc = state.pairedPc,
@@ -49,74 +58,84 @@ class MainActivity : ComponentActivity() {
                     )
 
                     Box(modifier = Modifier.weight(1f)) {
-                        when (activeTab) {
-                            CompanionTab.HUB -> HubScreen(
-                                state = state,
-                                onSelectMode = repo::selectMode,
-                                onOpenCategory = { cat ->
-                                    repo.openCategoryInFiles(cat)
-                                    activeTab = CompanionTab.FILES
-                                },
-                                onToggleWebcam = repo::toggleWebcamMic,
-                                onSetWebcamConfig = repo::setWebcamConfig,
-                                onToggleMirror = repo::toggleAppMirror,
-                                onGoScanQr = { activeTab = CompanionTab.QR },
-                                onUnpairPc = repo::unpairPc,
-                                onSaveAiSettings = repo::saveAiSettings,
-                                onAskAi = repo::askLinkPulseAi
-                            )
+                        AnimatedContent(
+                            targetState = activeTab,
+                            transitionSpec = {
+                                (fadeIn(tween(160)) + slideInHorizontally(tween(160)) { it / 24 }) togetherWith
+                                    (fadeOut(tween(120)) + slideOutHorizontally(tween(120)) { -it / 24 })
+                            },
+                            label = "tabTransition"
+                        ) { tab ->
+                            when (tab) {
+                                CompanionTab.HUB -> HubScreen(
+                                    state = state,
+                                    onSelectMode = repo::selectMode,
+                                    onOpenCategory = { cat ->
+                                        repo.openCategoryInFiles(cat)
+                                        activeTab = CompanionTab.FILES
+                                    },
+                                    onToggleWebcam = repo::toggleWebcamMic,
+                                    onSetWebcamConfig = repo::setWebcamConfig,
+                                    onToggleMirror = repo::toggleAppMirror,
+                                    onGoScanQr = { activeTab = CompanionTab.QR },
+                                    onUnpairPc = repo::unpairPc,
+                                    onSaveAiSettings = repo::saveAiSettings,
+                                    onAskAi = repo::askLinkPulseAi
+                                )
 
-                            CompanionTab.FILES -> FilesScreen(
-                                state = state,
-                                onSetSource = repo::setFilesSource,
-                                onToggleShowHidden = repo::setShowHiddenFiles,
-                                onSelectCategory = repo::refreshFiles,
-                                onNavigate = repo::navigateToDirectory,
-                                onRefresh = { repo.refreshStoragePermissionAndFiles() },
-                                onToggleSelectFile = repo::toggleSelectFile,
-                                onSendSelected = {
-                                    repo.sendSelectedFiles()
-                                    activeTab = CompanionTab.QUEUE
-                                },
-                                onSendFile = { entry ->
-                                    if (state.filesSource == FilesSource.PC) repo.downloadPcFile(entry)
-                                    else repo.queueSingleFile(entry)
-                                }
-                            )
+                                CompanionTab.FILES -> FilesScreen(
+                                    state = state,
+                                    onSetSource = repo::setFilesSource,
+                                    onToggleShowHidden = repo::setShowHiddenFiles,
+                                    onSelectCategory = repo::refreshFiles,
+                                    onNavigate = repo::navigateToDirectory,
+                                    onRefresh = { repo.refreshStoragePermissionAndFiles() },
+                                    onToggleSelectFile = repo::toggleSelectFile,
+                                    onSendSelected = {
+                                        repo.sendSelectedFiles()
+                                        activeTab = CompanionTab.QUEUE
+                                    },
+                                    onSendFile = { entry ->
+                                        if (state.filesSource == FilesSource.PC) repo.downloadPcFile(entry)
+                                        else repo.queueSingleFile(entry)
+                                    },
+                                    onGoRepair = { activeTab = CompanionTab.QR }
+                                )
 
-                            CompanionTab.QUEUE -> QueueScreen(
-                                state = state,
-                                onTogglePauseAll = repo::togglePauseAll,
-                                onTogglePauseTask = repo::togglePauseTask,
-                                onClearCompleted = repo::clearCompleted,
-                                onCancelAll = repo::cancelAllAndClear
-                            )
+                                CompanionTab.QUEUE -> QueueScreen(
+                                    state = state,
+                                    onTogglePauseAll = repo::togglePauseAll,
+                                    onTogglePauseTask = repo::togglePauseTask,
+                                    onClearCompleted = repo::clearCompleted,
+                                    onCancelAll = repo::cancelAllAndClear
+                                )
 
-                            CompanionTab.REMOTE -> RemoteScreen(
-                                state = state,
-                                onMoveDelta = { dx, dy -> repo.remoteClient.addMove(dx, dy) },
-                                onScrollDelta = { dx, dy -> repo.remoteClient.addScroll(dx, dy) },
-                                onBinaryClick = { btn -> repo.remoteClient.sendClick(btn) },
-                                onBinaryMouseDown = { btn -> repo.remoteClient.sendMouseDown(btn) },
-                                onBinaryMouseUp = { btn -> repo.remoteClient.sendMouseUp(btn) },
-                                onRemoteAction = repo::sendRemoteCommand,
-                                onSensitivityChange = repo::setTrackpadSensitivity,
-                                onPushClipboard = repo::pushClipboardToPc,
-                                onPullClipboard = repo::pullClipboardFromPc,
-                                onGoScanQr = { activeTab = CompanionTab.QR }
-                            )
+                                CompanionTab.REMOTE -> RemoteScreen(
+                                    state = state,
+                                    onMoveDelta = { dx, dy -> repo.remoteClient.addMove(dx, dy) },
+                                    onScrollDelta = { dx, dy -> repo.remoteClient.addScroll(dx, dy) },
+                                    onBinaryClick = { btn -> repo.remoteClient.sendClick(btn) },
+                                    onBinaryMouseDown = { btn -> repo.remoteClient.sendMouseDown(btn) },
+                                    onBinaryMouseUp = { btn -> repo.remoteClient.sendMouseUp(btn) },
+                                    onRemoteAction = repo::sendRemoteCommand,
+                                    onSensitivityChange = repo::setTrackpadSensitivity,
+                                    onPushClipboard = repo::pushClipboardToPc,
+                                    onPullClipboard = repo::pullClipboardFromPc,
+                                    onGoScanQr = { activeTab = CompanionTab.QR }
+                                )
 
-                            CompanionTab.QR -> ScanQrScreen(
-                                state = state,
-                                onBackToHub = { activeTab = CompanionTab.HUB },
-                                onToggleFlash = repo::toggleFlash,
-                                onManualPair = repo::pairWithManualPin,
-                                onQrDetected = { raw ->
-                                    repo.pairFromQr(raw)
-                                    activeTab = CompanionTab.HUB
-                                },
-                                onUsbFallback = repo::useUsbFallback
-                            )
+                                CompanionTab.QR -> ScanQrScreen(
+                                    state = state,
+                                    onBackToHub = { activeTab = CompanionTab.HUB },
+                                    onToggleFlash = repo::toggleFlash,
+                                    onManualPair = repo::pairWithManualPin,
+                                    onQrDetected = { raw ->
+                                        repo.pairFromQr(raw)
+                                        activeTab = CompanionTab.HUB
+                                    },
+                                    onUsbFallback = repo::useUsbFallback
+                                )
+                            }
                         }
                     }
 

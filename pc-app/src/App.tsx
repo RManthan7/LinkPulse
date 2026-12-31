@@ -50,6 +50,7 @@ export const App: React.FC = () => {
             </div>
           )}
 
+          <div key={store.activeView} className="view-enter flex flex-col gap-6">
           {store.activeView === 'devices' && (
             <DevicesView
               device={store.activeDevice}
@@ -140,6 +141,7 @@ export const App: React.FC = () => {
               onRefresh={() => store.refreshDevices(true)}
             />
           )}
+          </div>
         </main>
       </div>
     </div>

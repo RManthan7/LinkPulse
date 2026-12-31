@@ -194,11 +194,21 @@ export const PairingView: React.FC<PairingViewProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2 font-mono text-xs text-dark-primary">
-            <span className="w-2 h-2 rounded-full bg-status-connected pulse-dot shrink-0" />
-            <span className="truncate">
-              Listening on LAN ({payload.host}:{payload.port} / UDP:{payload.remotePort})
-            </span>
+          <div className="flex flex-col gap-1 font-mono text-xs text-dark-primary">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-status-connected pulse-dot shrink-0" />
+              <span className="truncate">
+                Listening on 0.0.0.0:{payload.port} (Active IP: {payload.host})
+              </span>
+            </div>
+            {(payload.host.startsWith('192.168.43.') ||
+              payload.host.startsWith('192.168.137.') ||
+              payload.host.startsWith('172.20.10.') ||
+              payload.host.startsWith('10.42.')) && (
+              <span className="text-[11px] text-status-connected pl-4">
+                Hotspot subnet detected — phone can connect directly to {payload.host}:{payload.port}
+              </span>
+            )}
           </div>
         </div>
 

@@ -22,10 +22,44 @@
   50% { opacity: 0.45; }
 }
 
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.view-enter {
+  animation: viewEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
+}
+
+.card-smooth {
+  transition: transform 150ms ease, border-color 150ms ease, background-color 150ms ease;
+}
+
+.card-smooth:hover {
+  transform: translate3d(0, -1px, 0);
+}
+
 .pulse-dot {
   animation: subtlePulse 2.2s ease-in-out infinite;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view-enter,
+  .pulse-dot {
+    animation: none;
+  }
+  .card-smooth {
+    transition: none;
+  }
 }

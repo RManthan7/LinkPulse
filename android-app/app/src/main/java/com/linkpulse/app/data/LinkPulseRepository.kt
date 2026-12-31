@@ -190,6 +190,9 @@ class LinkPulseRepository(private val context: Context) {
         }
     }
 
+    private fun targetPcForMode(pc: PairedPc, mode: ConnectionMode): PairedPc =
+        if (mode == ConnectionMode.USB) pc.copy(host = "127.0.0.1") else pc
+
     fun refreshPcFiles(path: String = "") {
         val pc = _uiState.value.pairedPc ?: run {
             _uiState.update { it.copy(pcFiles = emptyList(), pcFilesError = "Pair a Windows PC to browse PC files") }
@@ -198,7 +201,7 @@ class LinkPulseRepository(private val context: Context) {
         scope.launch {
             runCatching {
                 val enc = URLEncoder.encode(path, "UTF-8")
-                val url = URL("http://${pc.host}:${pc.httpPort}/api/files?path=$enc&show_hidden=${_uiState.value.showHiddenFiles}")
+                val url = URL("${effectiveBaseUrl(pc)}/api/files?path=$enc&show_hidden=${_uiState.value.showHiddenFiles}")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5000
                     readTimeout = 10000
@@ -283,7 +286,13 @@ class LinkPulseRepository(private val context: Context) {
     }
 
     fun selectMode(mode: ConnectionMode) {
-        _uiState.update { it.copy(mode = mode) }
+        _uiState.update { st ->
+            st.pairedPc?.let { remoteClient.updateTarget(targetPcForMode(it, mode)) }
+            st.copy(mode = mode)
+        }
+        if (_uiState.value.filesSource == FilesSource.PC) {
+            refreshPcFiles(_uiState.value.pcCurrentPath)
+        }
     }
 
     fun queueSingleFile(entry: FileEntry) {
@@ -697,12 +706,15 @@ class LinkPulseRepository(private val context: Context) {
     }
 
     fun useUsbFallback() {
+        val prev = _uiState.value.pairedPc
         val pc = PairedPc(
-            name = _uiState.value.discoveredPc?.name ?: "USB PC",
+            name = prev?.name ?: _uiState.value.discoveredPc?.name ?: "USB PC",
             host = "127.0.0.1",
             httpPort = LinkPulseProtocol.ADB_REVERSE_PORT,
             webcamPort = LinkPulseProtocol.WEBCAM_TCP_PORT,
             remotePort = LinkPulseProtocol.REMOTE_PORT,
+            tunnelUrl = prev?.tunnelUrl,
+            sessionToken = prev?.sessionToken,
             paired = true,
             online = true
         )

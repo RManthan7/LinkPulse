@@ -21,6 +21,7 @@ import {
   scanAvailableDevices,
   setAllHostTransfersPaused,
   setHostTransferPaused,
+  switchConnectionMode,
   toggleHostModule,
 } from '../lib/api';
 import { cleanPath, formatSpeed, generatePin, isDotfile } from '../lib/format';
@@ -450,6 +451,25 @@ export function useLinkPulseStore() {
     }
   }, []);
 
+  const handleSetMode = useCallback(
+    async (nextMode: ConnectionMode) => {
+      setMode(nextMode);
+      if (!activeDevice || !isTauriRuntime()) return;
+      try {
+        const updated = await switchConnectionMode(activeDevice.id, nextMode);
+        setDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+        if (nextMode === 'usb') {
+          setStatusNotice(`USB ADB tunnel active (${updated.host}:${updated.port} / ${updated.adbSerial})`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setStatusNotice(msg);
+        logError('mode', msg);
+      }
+    },
+    [activeDevice, logError],
+  );
+
   return {
     activeView,
     setActiveView,
@@ -459,7 +479,7 @@ export function useLinkPulseStore() {
     activeDeviceId,
     setActiveDeviceId,
     mode,
-    setMode,
+    setMode: handleSetMode,
     liveSpeedMbps,
     liveSpeedLabel,
     latencyMs,

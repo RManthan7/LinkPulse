@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -407,6 +409,8 @@ fun HubScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize()
+                .imePadding()
                 .clip(RoundedCornerShape(16.dp))
                 .background(LinkPulseColors.SurfaceContainerLow)
                 .border(1.dp, LinkPulseColors.OutlineVariant, RoundedCornerShape(16.dp))

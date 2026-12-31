@@ -1,9 +1,12 @@
 package com.linkpulse.app.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,9 +48,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -70,12 +77,14 @@ fun RemoteScreen(
     onGoScanQr: () -> Unit,
 ) {
     val paired = state.pairedPc != null
+    val haptics = LocalHapticFeedback.current
     var textInput by remember { mutableStateOf("") }
     var draggingLock by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -223,6 +232,7 @@ fun RemoteScreen(
                                 var dragSent = false
                                 if (isDoubleTapHold) {
                                     draggingLock = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onBinaryMouseDown(0)
                                     dragSent = true
                                 }
@@ -268,9 +278,11 @@ fun RemoteScreen(
                                     }
                                 } else if (totalMove < 16f && elapsed < 260L) {
                                     if (maxPointers >= 2) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onBinaryClick(1) // 2-finger tap = Right Click
                                         lastTapUpMs = 0L
                                     } else if (!movedTwo) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onBinaryClick(0) // 1-finger tap = Left Click
                                         lastTapUpMs = System.currentTimeMillis()
                                     }
@@ -558,8 +570,16 @@ private fun RemoteButton(
         accent -> LinkPulseColors.OnPrimary
         else -> LinkPulseColors.OnSurface
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(targetValue = if (pressed && enabled) 0.94f else 1f, label = "btnScale")
+    val haptics = LocalHapticFeedback.current
     Column(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
             .border(
@@ -567,7 +587,15 @@ private fun RemoteButton(
                 if (accent && enabled) LinkPulseColors.Primary else LinkPulseColors.OutlineVariant,
                 RoundedCornerShape(10.dp)
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            )
             .padding(vertical = 10.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)

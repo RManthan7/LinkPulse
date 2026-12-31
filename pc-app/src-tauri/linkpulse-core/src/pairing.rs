@@ -24,19 +24,25 @@ struct PairingState {
 
 impl PairingManager {
     pub fn new(pc_name: impl Into<String>, http_port: u16, store: DeviceStore) -> Self {
-        let mut session_tokens = HashMap::new();
+        let settings = store.load_settings();
+        let mut session_tokens = settings.saved_tokens.clone();
         for dev in store.list() {
             if let Some(tok) = dev.session_token {
                 session_tokens.insert(tok, dev.id);
             }
         }
+        let qr_nonce = settings
+            .qr_nonce
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(generate_token);
+        let _ = store.save_pairing_tokens(&qr_nonce, &session_tokens);
         Self {
             pc_name: pc_name.into(),
             http_port,
             store,
             inner: Arc::new(Mutex::new(PairingState {
                 pin: generate_pin(),
-                qr_nonce: generate_token(),
+                qr_nonce,
                 session_tokens,
             })),
         }
@@ -56,11 +62,11 @@ impl PairingManager {
     }
 
     pub fn regenerate_pin(&self) -> PairingPayload {
+        // Rotate PIN only — preserve qr_nonce & existing device session tokens so paired phones stay authenticated!
         let mut st = self.inner.lock().unwrap();
         st.pin = generate_pin();
-        st.qr_nonce = generate_token();
         drop(st);
-        self.build_qr_payload(detect_local_ip().unwrap_or_else(|| "127.0.0.1".to_string()))
+        self.build_qr_payload(detect_preferred_ip())
     }
 
     pub fn build_qr_payload(&self, host: String) -> PairingPayload {
@@ -112,20 +118,26 @@ impl PairingManager {
             };
         }
 
-        let token = generate_token();
+        // Reuse existing device token if already paired so parallel sessions never break each other
+        let existing = self.store.get(&req.device_id);
+        let token = existing
+            .as_ref()
+            .and_then(|e| e.session_token.clone())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(generate_token);
         st.session_tokens
             .insert(token.clone(), req.device_id.clone());
+        let _ = self.store.save_pairing_tokens(&st.qr_nonce, &st.session_tokens);
         drop(st);
 
         let mode = if remote_ip == "127.0.0.1" || remote_ip == "::1" {
             ConnectionMode::Usb
-        } else if remote_ip.starts_with("192.168.43.") || remote_ip.starts_with("192.168.137.") {
+        } else if is_hotspot_ip(&remote_ip) {
             ConnectionMode::Hotspot
         } else {
             ConnectionMode::Wifi
         };
 
-        let existing = self.store.get(&req.device_id);
         let device = DeviceInfo {
             id: req.device_id,
             name: req.device_name.clone(),
@@ -160,11 +172,15 @@ impl PairingManager {
     pub fn unpair_device(&self, device_id: &str) -> bool {
         let mut st = self.inner.lock().unwrap();
         st.session_tokens.retain(|_, v| v != device_id);
+        let _ = self.store.save_pairing_tokens(&st.qr_nonce, &st.session_tokens);
         drop(st);
         self.store.remove(device_id)
     }
 
     pub fn is_valid_token(&self, token: &str) -> bool {
+        if token.is_empty() {
+            return false;
+        }
         let st = self.inner.lock().unwrap();
         st.session_tokens.contains_key(token) || token == st.qr_nonce
     }
@@ -186,10 +202,33 @@ pub fn generate_token() -> String {
     hex::encode(bytes)
 }
 
+/// Returns true if an IPv4 address belongs to common Android/Windows/iOS/Linux mobile hotspot subnets.
+pub fn is_hotspot_ip(ip: &str) -> bool {
+    ip.starts_with("192.168.43.")
+        || ip.starts_with("192.168.137.")
+        || ip.starts_with("192.168.42.")
+        || ip.starts_with("192.168.44.")
+        || ip.starts_with("172.20.10.")
+        || ip.starts_with("10.42.")
+}
+
 /// Detects the preferred outbound LAN IPv4 address without sending any packets.
 pub fn detect_local_ip() -> Option<String> {
-    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("8.8.8.8:80").ok()?;
-    let addr = socket.local_addr().ok()?;
-    Some(addr.ip().to_string())
+    for target in ["8.8.8.8:80", "192.168.43.1:80", "192.168.137.1:80", "172.20.10.1:80", "10.42.0.1:80"] {
+        if let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if socket.connect(target).is_ok() {
+                if let Ok(addr) = socket.local_addr() {
+                    let ip = addr.ip().to_string();
+                    if ip != "0.0.0.0" && ip != "127.0.0.1" {
+                        return Some(ip);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn detect_preferred_ip() -> String {
+    detect_local_ip().unwrap_or_else(|| "127.0.0.1".to_string())
 }

@@ -20,6 +20,10 @@ pub struct AppSettings {
     pub tunnel_url: Option<String>,
     #[serde(default)]
     pub tunnel_enabled: bool,
+    #[serde(default)]
+    pub qr_nonce: Option<String>,
+    #[serde(default)]
+    pub saved_tokens: HashMap<String, String>,
 }
 
 impl DeviceStore {
@@ -82,6 +86,13 @@ impl DeviceStore {
         settings.tunnel_enabled = tunnel_enabled;
         self.write_settings(&settings)?;
         Ok(settings)
+    }
+
+    pub fn save_pairing_tokens(&self, qr_nonce: &str, tokens: &HashMap<String, String>) -> std::io::Result<()> {
+        let mut settings = self.load_settings();
+        settings.qr_nonce = Some(qr_nonce.to_string());
+        settings.saved_tokens = tokens.clone();
+        self.write_settings(&settings)
     }
 
     pub fn list(&self) -> Vec<DeviceInfo> {
