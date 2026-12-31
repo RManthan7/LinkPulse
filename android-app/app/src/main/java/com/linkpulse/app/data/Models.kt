@@ -58,6 +58,7 @@ data class TransferTask(
 data class PairedPc(
     val name: String,
     val host: String,
+    val lanHost: String? = null,
     val httpPort: Int = LinkPulseProtocol.TRANSFER_HTTP_PORT,
     val usbPort: Int = LinkPulseProtocol.ADB_REVERSE_PORT,
     val webcamPort: Int = LinkPulseProtocol.WEBCAM_TCP_PORT,

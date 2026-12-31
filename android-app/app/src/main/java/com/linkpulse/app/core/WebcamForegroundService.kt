@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
@@ -25,7 +26,7 @@ import kotlinx.coroutines.cancel
 
 /**
  * Foreground Service keeping CameraX webcam & 48 kHz microphone streaming alive
- * even when the phone screen turns OFF. Holds a PARTIAL_WAKE_LOCK while active.
+ * even when the phone screen turns OFF. Holds a PARTIAL_WAKE_LOCK + WifiLock while active.
  *
  * Strictly checks runtime CAMERA / RECORD_AUDIO permissions before invoking
  * `startForeground` so Android 14/15 (API 34/35) never throws SecurityException.
@@ -34,6 +35,7 @@ class WebcamForegroundService : LifecycleService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var streamer: WebcamMicStreamer
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -95,7 +97,7 @@ class WebcamForegroundService : LifecycleService() {
                 }.isSuccess
                 if (!startedFg) return START_NOT_STICKY
 
-                acquireWakeLock()
+                acquireLocks()
 
                 val pc = PairedPc(name = name, host = host, webcamPort = webcamPort, paired = true, online = true)
                 streamer.start(
@@ -113,25 +115,43 @@ class WebcamForegroundService : LifecycleService() {
         return START_STICKY
     }
 
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LinkPulse::WebcamWakeLock").apply {
-            setReferenceCounted(false)
-            acquire(6 * 60 * 60 * 1000L) // 6h safety cap
+    private fun acquireLocks() {
+        if (wakeLock?.isHeld != true) {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LinkPulse::WebcamWakeLock")?.apply {
+                setReferenceCounted(false)
+                acquire(6 * 60 * 60 * 1000L) // 6h safety cap
+            }
+        }
+        if (wifiLock?.isHeld != true) {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wm?.createWifiLock(mode, "LinkPulse::WebcamWifiLock")?.apply {
+                setReferenceCounted(false)
+                runCatching { acquire() }
+            }
         }
     }
 
-    private fun releaseWakeLock() {
+    private fun releaseLocks() {
         runCatching {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         }
         wakeLock = null
+        runCatching {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        }
+        wifiLock = null
     }
 
     private fun stopStreamingAndSelf(app: LinkPulseApp) {
         streamer.stop()
-        releaseWakeLock()
+        releaseLocks()
         app.repository.onWebcamServiceStopped()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -139,7 +159,7 @@ class WebcamForegroundService : LifecycleService() {
 
     override fun onDestroy() {
         streamer.stop()
-        releaseWakeLock()
+        releaseLocks()
         serviceScope.cancel()
         super.onDestroy()
     }

@@ -91,6 +91,8 @@ class MainActivity : ComponentActivity() {
                 ) {
                     TopHeader(
                         pairedPc = state.pairedPc,
+                        modeLabel = state.mode.label,
+                        activeHost = state.activePcHost,
                         speedLabel = state.liveSpeedLabel,
                         onScanQrClick = { activeTab = CompanionTab.QR }
                     )

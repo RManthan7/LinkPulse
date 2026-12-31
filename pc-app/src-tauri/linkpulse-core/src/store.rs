@@ -105,9 +105,67 @@ impl DeviceStore {
         self.devices.lock().unwrap().get(id).cloned()
     }
 
+    /// Finds an existing saved device representing the same physical phone (by id, serial, or model match).
+    pub fn find_matching_id(&self, cand: &DeviceInfo) -> Option<String> {
+        let map = self.devices.lock().unwrap();
+        if map.contains_key(&cand.id) {
+            return Some(cand.id.clone());
+        }
+        for (id, existing) in map.iter() {
+            if let (Some(a), Some(b)) = (existing.adb_serial.as_deref(), cand.adb_serial.as_deref()) {
+                if !a.is_empty() && a == b {
+                    return Some(id.clone());
+                }
+            }
+            if is_same_device_model(&existing.model, &cand.model)
+                || is_same_device_model(&existing.name, &cand.name)
+            {
+                return Some(id.clone());
+            }
+        }
+        None
+    }
+
     pub fn upsert(&self, dev: DeviceInfo) {
         let mut map = self.devices.lock().unwrap();
-        map.insert(dev.id.clone(), dev);
+        // Remove stale duplicate representing the same physical phone if different ID
+        let dup_ids: Vec<String> = map
+            .iter()
+            .filter(|(id, existing)| {
+                *id != &dev.id
+                    && ((existing.adb_serial.is_some()
+                        && existing.adb_serial == dev.adb_serial)
+                        || is_same_device_model(&existing.model, &dev.model))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut merged = dev;
+        for old_id in dup_ids {
+            if let Some(old) = map.remove(&old_id) {
+                if merged.session_token.is_none() {
+                    merged.session_token = old.session_token;
+                }
+                if merged.adb_serial.is_none() {
+                    merged.adb_serial = old.adb_serial;
+                }
+                if merged.host == "127.0.0.1" && old.host != "127.0.0.1" {
+                    // Prefer keeping the richer human name if old one had manufacturer prefix
+                    if old.name.len() > merged.name.len() && is_same_device_model(&old.name, &merged.name) {
+                        merged.name = old.name;
+                    }
+                }
+                if merged.battery_pct.is_none() {
+                    merged.battery_pct = old.battery_pct;
+                }
+                if merged.free_bytes.is_none() {
+                    merged.free_bytes = old.free_bytes;
+                }
+                if merged.total_bytes.is_none() {
+                    merged.total_bytes = old.total_bytes;
+                }
+            }
+        }
+        map.insert(merged.id.clone(), merged);
         let snapshot: Vec<_> = map.values().cloned().collect();
         drop(map);
         let _ = save_to_disk(&self.file_path, &snapshot);
@@ -134,6 +192,22 @@ impl DeviceStore {
     }
 }
 
+/// Checks if two device labels refer to the same physical model (e.g. "23076RN4BI" vs "Xiaomi 23076RN4BI").
+pub fn is_same_device_model(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect::<String>()
+            .to_ascii_lowercase()
+    };
+    let na = norm(a);
+    let nb = norm(b);
+    if na.len() < 5 || nb.len() < 5 {
+        return false;
+    }
+    na == nb || na.contains(&nb) || nb.contains(&na)
+}
+
 fn load_from_disk(path: &PathBuf) -> HashMap<String, DeviceInfo> {
     let Ok(raw) = fs::read_to_string(path) else {
         return HashMap::new();
@@ -141,13 +215,32 @@ fn load_from_disk(path: &PathBuf) -> HashMap<String, DeviceInfo> {
     let Ok(items) = serde_json::from_str::<Vec<DeviceInfo>>(&raw) else {
         return HashMap::new();
     };
-    items
-        .into_iter()
-        .map(|mut d| {
-            d.online = false;
-            (d.id.clone(), d)
-        })
-        .collect()
+    let mut map: HashMap<String, DeviceInfo> = HashMap::new();
+    for mut d in items {
+        d.online = false;
+        let dup_key = map
+            .iter()
+            .find(|(_, ex)| {
+                (ex.adb_serial.is_some() && ex.adb_serial == d.adb_serial)
+                    || is_same_device_model(&ex.model, &d.model)
+            })
+            .map(|(k, _)| k.clone());
+        if let Some(k) = dup_key {
+            if let Some(old) = map.remove(&k) {
+                if d.session_token.is_none() {
+                    d.session_token = old.session_token;
+                }
+                if d.adb_serial.is_none() {
+                    d.adb_serial = old.adb_serial;
+                }
+                if old.name.len() > d.name.len() {
+                    d.name = old.name;
+                }
+            }
+        }
+        map.insert(d.id.clone(), d);
+    }
+    map
 }
 
 fn save_to_disk(path: &PathBuf, devices: &[DeviceInfo]) -> std::io::Result<()> {

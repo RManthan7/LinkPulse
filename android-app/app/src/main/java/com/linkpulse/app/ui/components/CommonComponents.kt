@@ -40,13 +40,20 @@ import com.linkpulse.app.ui.navigation.CompanionTab
 @Composable
 fun TopHeader(
     pairedPc: PairedPc?,
+    modeLabel: String = "",
+    activeHost: String = "",
     speedLabel: String,
     onScanQrClick: () -> Unit,
 ) {
+    val routeSuffix = when {
+        modeLabel.isBlank() -> ""
+        activeHost.isNotBlank() -> " • $modeLabel ($activeHost)"
+        else -> " • $modeLabel"
+    }
     val statusText = when {
         pairedPc == null -> "Not paired"
-        pairedPc.online -> "${pairedPc.name} • Online"
-        else -> "${pairedPc.name} • Paired"
+        pairedPc.online -> "${pairedPc.name}$routeSuffix"
+        else -> "${pairedPc.name}$routeSuffix"
     }
     val statusColor = when {
         pairedPc == null -> LinkPulseColors.StatusWarning

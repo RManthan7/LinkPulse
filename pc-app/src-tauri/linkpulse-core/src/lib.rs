@@ -88,27 +88,29 @@ impl LinkPulseEngine {
                     let _ = adb::setup_usb_tunnels(serial).await;
                 }
             }
-            if let Some(mut saved) = self.store.get(&live.id) {
-                saved.host = if live.mode == protocol::ConnectionMode::Usb {
-                    "127.0.0.1".to_string()
-                } else {
-                    live.host
-                };
-                saved.port = live.port;
-                saved.mode = live.mode;
-                saved.adb_serial = live.adb_serial.or(saved.adb_serial);
-                if live.battery_pct.is_some() {
-                    saved.battery_pct = live.battery_pct;
+            if let Some(existing_id) = self.store.find_matching_id(&live) {
+                if let Some(mut saved) = self.store.get(&existing_id) {
+                    saved.host = if live.mode == protocol::ConnectionMode::Usb {
+                        "127.0.0.1".to_string()
+                    } else {
+                        live.host
+                    };
+                    saved.port = live.port;
+                    saved.mode = live.mode;
+                    saved.adb_serial = live.adb_serial.or(saved.adb_serial);
+                    if live.battery_pct.is_some() {
+                        saved.battery_pct = live.battery_pct;
+                    }
+                    if live.free_bytes.is_some() {
+                        saved.free_bytes = live.free_bytes;
+                    }
+                    if live.total_bytes.is_some() {
+                        saved.total_bytes = live.total_bytes;
+                    }
+                    saved.online = true;
+                    saved.last_seen_ms = now;
+                    self.store.upsert(saved);
                 }
-                if live.free_bytes.is_some() {
-                    saved.free_bytes = live.free_bytes;
-                }
-                if live.total_bytes.is_some() {
-                    saved.total_bytes = live.total_bytes;
-                }
-                saved.online = true;
-                saved.last_seen_ms = now;
-                self.store.upsert(saved);
             }
         }
 
@@ -386,9 +388,78 @@ mod tests {
             "Phone",
             Some("com.whatsapp"),
             true,
+            true,
+            false,
         );
         assert!(args.contains(&"--start-app=com.whatsapp".to_string()));
         assert!(args.contains(&"--new-display=1080x2400".to_string()));
+        assert!(args.contains(&"--stay-awake".to_string()));
+        assert!(args.contains(&"--power-off-on-close=false".to_string()));
+        assert!(args.contains(&"--turn-screen-off".to_string()));
+    }
+
+    #[test]
+    fn scrcpy_otg_and_stay_awake_flags() {
+        let args = ScrcpyMirrorModule::build_command_args_ext(
+            "SER1",
+            "eco",
+            "Phone",
+            None,
+            false,
+            false,
+            true,
+        );
+        assert_eq!(args[0], "-s");
+        assert_eq!(args[1], "SER1");
+        assert!(args.contains(&"--otg".to_string()));
+        assert!(!args.iter().any(|a| a.starts_with("--video-bit-rate")));
+    }
+
+    #[test]
+    fn store_deduplicates_same_model() {
+        use crate::protocol::{now_ms, ConnectionMode, DeviceInfo};
+        let tmp = tempfile::tempdir().unwrap();
+        let store = DeviceStore::new(tmp.path().join("devices.json"));
+        let now = now_ms();
+        store.upsert(DeviceInfo {
+            id: "adb-23076RN4BI".into(),
+            name: "23076RN4BI".into(),
+            model: "23076RN4BI".into(),
+            platform: "android".into(),
+            mode: ConnectionMode::Usb,
+            host: "127.0.0.1".into(),
+            port: TRANSFER_HTTP_PORT,
+            adb_serial: Some("23076RN4BI".into()),
+            battery_pct: None,
+            free_bytes: None,
+            total_bytes: None,
+            online: false,
+            paired: false,
+            session_token: None,
+            last_seen_ms: now - 5_000,
+        });
+        store.upsert(DeviceInfo {
+            id: "android-23076rn4bi".into(),
+            name: "Xiaomi 23076RN4BI".into(),
+            model: "Xiaomi 23076RN4BI".into(),
+            platform: "android".into(),
+            mode: ConnectionMode::Wifi,
+            host: "192.168.1.25".into(),
+            port: TRANSFER_HTTP_PORT,
+            adb_serial: None,
+            battery_pct: Some(82),
+            free_bytes: Some(10_000),
+            total_bytes: Some(20_000),
+            online: true,
+            paired: true,
+            session_token: Some("tok-123".into()),
+            last_seen_ms: now,
+        });
+        let devices = store.list();
+        assert_eq!(devices.len(), 1, "Expected duplicate model entries to merge");
+        assert!(devices[0].online);
+        assert_eq!(devices[0].battery_pct, Some(82));
+        assert_eq!(devices[0].adb_serial.as_deref(), Some("23076RN4BI"));
     }
 
     #[test]

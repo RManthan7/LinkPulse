@@ -338,6 +338,8 @@ fn start_scrcpy(
     preset: String,
     start_app: Option<String>,
     new_display: Option<bool>,
+    turn_screen_off: Option<bool>,
+    otg_only: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<ScrcpyDeviceStatus, String> {
     let Some(dev) = state.engine.store.get(&device_id) else {
@@ -359,6 +361,8 @@ fn start_scrcpy(
         &preset,
         start_app.as_deref(),
         new_display.unwrap_or(false),
+        turn_screen_off.unwrap_or(false),
+        otg_only.unwrap_or(false),
     )
 }
 

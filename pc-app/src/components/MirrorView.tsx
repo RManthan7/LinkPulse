@@ -45,7 +45,8 @@ export const MirrorView: React.FC<MirrorViewProps> = ({
 }) => {
   const [running, setRunning] = useState(false);
   const [preset, setPreset] = useState<'eco' | 'balanced' | 'sharp'>('eco');
-  const [singleAppMode, setSingleAppMode] = useState(false);
+  const [controlMode, setControlMode] = useState<'mirror' | 'single-app' | 'otg'>('mirror');
+  const [turnScreenOff, setTurnScreenOff] = useState(false);
   const [newDisplay, setNewDisplay] = useState(true);
   const [selectedPkg, setSelectedPkg] = useState('');
   const [apps, setApps] = useState<string[]>([]);
@@ -54,6 +55,9 @@ export const MirrorView: React.FC<MirrorViewProps> = ({
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [statusMsg, setStatusMsg] = useState('Idle — select a paired phone and start mirroring');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const singleAppMode = controlMode === 'single-app';
+  const otgMode = controlMode === 'otg';
 
   useEffect(() => {
     if (device?.host && !device.adbSerial && !wifiAddr) {
@@ -101,7 +105,14 @@ export const MirrorView: React.FC<MirrorViewProps> = ({
         setStatusMsg(res.message);
       } else {
         const pkg = singleAppMode ? selectedPkg.trim() : undefined;
-        const res = await startScrcpySession(device.id, preset, pkg, singleAppMode && newDisplay);
+        const res = await startScrcpySession(
+          device.id,
+          preset,
+          pkg,
+          singleAppMode && newDisplay,
+          !otgMode && turnScreenOff,
+          otgMode,
+        );
         setRunning(res.running);
         setStatusMsg(res.message);
       }
@@ -231,7 +242,13 @@ export const MirrorView: React.FC<MirrorViewProps> = ({
                 : 'bg-dark-primary text-dark-on-primary hover:bg-dark-accent'
             }`}
           >
-            {running ? 'Stop Mirror' : singleAppMode && selectedPkg ? 'Launch App Window' : 'Launch Scrcpy'}
+            {running
+              ? 'Stop Mirror'
+              : otgMode
+                ? 'Launch OTG Control'
+                : singleAppMode && selectedPkg
+                  ? 'Launch App Window'
+                  : 'Launch Scrcpy'}
           </button>
         </div>
       </div>
@@ -354,66 +371,78 @@ export const MirrorView: React.FC<MirrorViewProps> = ({
             )}
             <span className="text-base font-medium text-dark-on-surface">
               {running
-                ? `${device.name} mirroring in Scrcpy window`
-                : singleAppMode
-                  ? 'Single-App Window Mode Ready'
-                  : `${device.name} Mirror Ready`}
+                ? otgMode
+                  ? `${device.name} OTG Mouse & Keyboard Active`
+                  : `${device.name} mirroring in Scrcpy window`
+                : otgMode
+                  ? 'OTG Mouse & Keyboard Only Ready'
+                  : singleAppMode
+                    ? 'Single-App Window Mode Ready'
+                    : `${device.name} Mirror Ready`}
             </span>
             <span className="font-mono text-[11px] text-dark-on-surface-variant px-3">
               Target: {device.adbSerial ?? `${device.host}:5555`}
             </span>
             <span className="font-mono text-[11px] text-dark-primary/90 px-3">
-              {presets[preset].args}
-              {singleAppMode && selectedPkg ? ` --start-app=${selectedPkg}` : ''}
-              {singleAppMode && newDisplay ? ' --new-display=1080x2400' : ''}
+              {otgMode
+                ? '--otg (HID mouse & keyboard, zero video lag)'
+                : `${presets[preset].args} --stay-awake${turnScreenOff ? ' --turn-screen-off' : ''}${singleAppMode && selectedPkg ? ` --start-app=${selectedPkg}` : ''}${singleAppMode && newDisplay ? ' --new-display=1080x2400' : ''}`}
             </span>
           </div>
 
           <div className="flex flex-col gap-4">
-            <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-2.5">
-              <span className="text-xs font-medium text-dark-on-surface-variant">Scrcpy Quality Preset</span>
+            {/* PC -> Phone Control Mode Selector */}
+            <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 space-y-3">
+              <span className="text-xs font-semibold text-dark-on-surface">
+                PC → Phone Control Mode (Scrcpy)
+              </span>
               <div className="flex flex-wrap gap-2">
-                {(Object.keys(presets) as Array<keyof typeof presets>).map((k) => (
+                {([
+                  { id: 'mirror', label: 'Full Mirror + Mouse/KB' },
+                  { id: 'single-app', label: 'Single-App Window' },
+                  { id: 'otg', label: 'OTG Mouse/KB Only' },
+                ] as const).map((m) => (
                   <button
-                    key={k}
+                    key={m.id}
                     type="button"
-                    onClick={() => setPreset(k)}
+                    onClick={() => setControlMode(m.id)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                      preset === k
+                      controlMode === m.id
                         ? 'bg-dark-primary text-dark-on-primary border-dark-primary'
                         : 'bg-dark-surface-container border-dark-outline-variant text-dark-on-surface-variant hover:text-dark-on-surface'
                     }`}
                   >
-                    {presets[k].label}
+                    {m.label}
                   </button>
                 ))}
               </div>
-            </div>
-
-            {/* Single-App Window Mode */}
-            <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 text-xs font-semibold text-dark-on-surface cursor-pointer">
+              {otgMode ? (
+                <p className="text-[11px] text-dark-on-surface-variant leading-relaxed">
+                  Pure USB HID keyboard &amp; mouse control with zero video encoding overhead — ideal for ultra-low RAM PCs.
+                </p>
+              ) : (
+                <label className="inline-flex items-center gap-2 text-[11px] text-dark-on-surface-variant cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={singleAppMode}
-                    onChange={(e) => setSingleAppMode(e.target.checked)}
+                    checked={turnScreenOff}
+                    onChange={(e) => setTurnScreenOff(e.target.checked)}
                     className="accent-cyan-400"
                   />
-                  <span>Single-App Window Mode (--start-app)</span>
+                  <span>Turn phone screen off while mirroring (--turn-screen-off, stays awake via ADB)</span>
                 </label>
-                {singleAppMode && (
-                  <button
-                    type="button"
-                    onClick={handleLoadApps}
-                    className="px-2.5 py-1 rounded bg-dark-surface-container-high border border-dark-outline-variant text-[11px] font-medium hover:border-dark-primary"
-                  >
-                    Load Apps
-                  </button>
-                )}
-              </div>
+              )}
               {singleAppMode && (
-                <div className="space-y-2 pt-1">
+                <div className="space-y-2 pt-1 border-t border-dark-outline-variant/60">
+                  <div className="flex items-center justify-between gap-2 pt-2">
+                    <span className="text-[11px] text-dark-on-surface-variant">App Package (--start-app)</span>
+                    <button
+                      type="button"
+                      onClick={handleLoadApps}
+                      className="px-2.5 py-1 rounded bg-dark-surface-container-high border border-dark-outline-variant text-[11px] font-medium hover:border-dark-primary"
+                    >
+                      Load Apps
+                    </button>
+                  </div>
                   {apps.length > 0 ? (
                     <select
                       value={selectedPkg}
@@ -447,6 +476,28 @@ export const MirrorView: React.FC<MirrorViewProps> = ({
                 </div>
               )}
             </div>
+
+            {!otgMode && (
+              <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 flex flex-col gap-2.5">
+                <span className="text-xs font-medium text-dark-on-surface-variant">Scrcpy Quality Preset</span>
+                <div className="flex flex-wrap gap-2">
+                  {(Object.keys(presets) as Array<keyof typeof presets>).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setPreset(k)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                        preset === k
+                          ? 'bg-dark-primary text-dark-on-primary border-dark-primary'
+                          : 'bg-dark-surface-container border-dark-outline-variant text-dark-on-surface-variant hover:text-dark-on-surface'
+                      }`}
+                    >
+                      {presets[k].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               {controlButtons.map(({ label, Icon, action }) => (

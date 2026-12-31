@@ -15,7 +15,7 @@ import {
   Volume2,
   Wifi,
 } from 'lucide-react';
-import { fetchRemoteStats, isTauriRuntime, sendDeviceControl } from '../lib/api';
+import { fetchRemoteStats, isTauriRuntime, sendDeviceControl, startScrcpySession } from '../lib/api';
 import { MODE_LABELS, type ConnectionMode, type DeviceInfo } from '../types';
 
 interface RemoteViewProps {
@@ -76,6 +76,19 @@ export const RemoteView: React.FC<RemoteViewProps> = ({
     }
   };
 
+  const handleLaunchScrcpy = async (otgOnly: boolean) => {
+    if (!device || !isTauriRuntime()) {
+      setCtrlMsg('Pair & connect a phone in the desktop app first.');
+      return;
+    }
+    try {
+      const res = await startScrcpySession(device.id, 'eco', undefined, false, false, otgOnly);
+      setCtrlMsg(res.message);
+    } catch (err) {
+      setCtrlMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <section className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -126,7 +139,7 @@ export const RemoteView: React.FC<RemoteViewProps> = ({
           <div className="flex items-center gap-2.5">
             <MonitorSmartphone className="w-5 h-5 text-dark-primary shrink-0" />
             <div>
-              <h2 className="text-sm font-semibold">PC → Phone Control (Mouse &amp; Keyboard)</h2>
+              <h2 className="text-sm font-semibold">PC → Phone Control (Scrcpy)</h2>
               <p className="text-xs text-dark-on-surface-variant">
                 {device
                   ? `Target: ${device.name} (${device.adbSerial ?? `${device.host}:5555`})`
@@ -134,13 +147,31 @@ export const RemoteView: React.FC<RemoteViewProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onJumpMirror}
-            className="px-4 py-1.5 rounded-lg bg-dark-primary text-dark-on-primary text-xs font-semibold"
-          >
-            Open Scrcpy Mirror
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!device}
+              onClick={() => handleLaunchScrcpy(false)}
+              className="px-3.5 py-1.5 rounded-lg bg-dark-primary text-dark-on-primary text-xs font-semibold disabled:opacity-40"
+            >
+              Full Mirror
+            </button>
+            <button
+              type="button"
+              disabled={!device}
+              onClick={() => handleLaunchScrcpy(true)}
+              className="px-3.5 py-1.5 rounded-lg bg-dark-surface-container-high border border-dark-primary/40 hover:border-dark-primary text-dark-primary text-xs font-semibold disabled:opacity-40"
+            >
+              OTG Mouse/KB Only
+            </button>
+            <button
+              type="button"
+              onClick={onJumpMirror}
+              className="px-3.5 py-1.5 rounded-lg bg-dark-surface-container border border-dark-outline-variant hover:border-dark-primary text-xs font-medium"
+            >
+              Single-App / Options
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2">

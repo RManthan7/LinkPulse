@@ -43,18 +43,26 @@ class RemoteStreamClient(
     private var scrollDx = 0f
     private var scrollDy = 0f
 
-    fun updateTarget(pc: PairedPc?) {
+    private val currentMode = AtomicReference("Wi-Fi")
+
+    fun updateTarget(pc: PairedPc?, modeLabel: String = "Wi-Fi") {
         val prev = targetPc.getAndSet(pc)
-        if (prev?.host == pc?.host && prev?.remotePort == pc?.remotePort && prev?.sessionToken == pc?.sessionToken) {
+        val prevMode = currentMode.getAndSet(modeLabel)
+        if (prev?.host == pc?.host &&
+            prev?.remotePort == pc?.remotePort &&
+            prev?.sessionToken == pc?.sessionToken &&
+            prevMode == modeLabel
+        ) {
             return
         }
         stop()
-        if (pc != null) start(pc)
+        if (pc != null) start(pc, modeLabel)
     }
 
-    private fun start(pc: PairedPc) {
+    private fun start(pc: PairedPc, modeLabel: String) {
         val useTcp = pc.host == "127.0.0.1"
-        val transportLabel = if (useTcp) "TCP USB" else "UDP Wi-Fi"
+        val transportLabel = if (useTcp) "TCP USB" else "UDP $modeLabel"
+        onLatency(null, transportLabel)
 
         flushJob = scope.launch(Dispatchers.IO) {
             while (isActive) {

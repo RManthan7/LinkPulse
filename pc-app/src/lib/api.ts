@@ -323,6 +323,8 @@ export async function startScrcpySession(
   preset: 'eco' | 'balanced' | 'sharp',
   startApp?: string,
   newDisplay?: boolean,
+  turnScreenOff?: boolean,
+  otgOnly?: boolean,
 ): Promise<ScrcpyDeviceStatus> {
   const raw = await tauriInvoke<{
     device_id: string;
@@ -334,6 +336,8 @@ export async function startScrcpySession(
     preset,
     startApp: startApp && startApp.trim() ? startApp.trim() : null,
     newDisplay: Boolean(newDisplay),
+    turnScreenOff: Boolean(turnScreenOff),
+    otgOnly: Boolean(otgOnly),
   });
   return {
     deviceId: raw.device_id,

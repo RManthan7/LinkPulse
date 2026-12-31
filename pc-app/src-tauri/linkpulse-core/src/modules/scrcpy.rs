@@ -30,7 +30,7 @@ impl ScrcpyMirrorModule {
     }
 
     pub fn build_command_args(serial: &str, preset: &str, device_name: &str) -> Vec<String> {
-        Self::build_command_args_ext(serial, preset, device_name, None, false)
+        Self::build_command_args_ext(serial, preset, device_name, None, false, false, false)
     }
 
     pub fn build_command_args_ext(
@@ -39,7 +39,18 @@ impl ScrcpyMirrorModule {
         device_name: &str,
         start_app: Option<&str>,
         new_display: bool,
+        turn_screen_off: bool,
+        otg_only: bool,
     ) -> Vec<String> {
+        if otg_only {
+            // Pure HID Mouse & Keyboard control over USB (zero video lag)
+            return vec![
+                "-s".to_string(),
+                serial.to_string(),
+                "--otg".to_string(),
+                format!("--window-title=LinkPulse OTG — {device_name}"),
+            ];
+        }
         let (max_size, bit_rate, max_fps) = match preset {
             "eco" => (Some(720), "4M", 30),
             "sharp" => (None, "12M", 60),
@@ -52,6 +63,12 @@ impl ScrcpyMirrorModule {
         args.push(format!("--video-bit-rate={bit_rate}"));
         args.push(format!("--max-fps={max_fps}"));
         args.push("--no-audio".into());
+        // Keep phone awake / USB session alive when screen turns off
+        args.push("--stay-awake".into());
+        args.push("--power-off-on-close=false".into());
+        if turn_screen_off {
+            args.push("--turn-screen-off".into());
+        }
         if let Some(pkg) = start_app.map(str::trim).filter(|p| !p.is_empty()) {
             args.push(format!("--start-app={pkg}"));
             if new_display {
@@ -71,9 +88,10 @@ impl ScrcpyMirrorModule {
         device_name: &str,
         preset: &str,
     ) -> Result<ScrcpyDeviceStatus, String> {
-        self.start_for_device_ext(device_id, serial, device_name, preset, None, false)
+        self.start_for_device_ext(device_id, serial, device_name, preset, None, false, false, false)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn start_for_device_ext(
         &self,
         device_id: &str,
@@ -82,12 +100,22 @@ impl ScrcpyMirrorModule {
         preset: &str,
         start_app: Option<&str>,
         new_display: bool,
+        turn_screen_off: bool,
+        otg_only: bool,
     ) -> Result<ScrcpyDeviceStatus, String> {
         // Stop existing session for this device if already running
         let _ = self.stop_for_device(device_id);
 
         let scrcpy_bin = crate::adb::resolve_tool_path("scrcpy");
-        let args = Self::build_command_args_ext(serial, preset, device_name, start_app, new_display);
+        let args = Self::build_command_args_ext(
+            serial,
+            preset,
+            device_name,
+            start_app,
+            new_display,
+            turn_screen_off,
+            otg_only,
+        );
         let child = crate::adb::silent_std_cmd(&scrcpy_bin)
             .args(&args)
             .stdin(Stdio::null())
@@ -103,24 +131,29 @@ impl ScrcpyMirrorModule {
             })?;
 
         let mut map = self.sessions.lock().unwrap();
+        let label = if otg_only { "otg" } else { preset };
         map.insert(
             device_id.to_string(),
             ActiveScrcpy {
                 child,
-                preset: preset.to_string(),
+                preset: label.to_string(),
                 serial: serial.to_string(),
             },
         );
-        let mode_note = start_app
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .map(|p| format!(", app={p}"))
-            .unwrap_or_default();
+        let mode_note = if otg_only {
+            ", OTG Mouse/Keyboard Only".to_string()
+        } else {
+            start_app
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(|p| format!(", app={p}"))
+                .unwrap_or_default()
+        };
         Ok(ScrcpyDeviceStatus {
             device_id: device_id.to_string(),
             running: true,
-            preset: preset.to_string(),
-            message: format!("scrcpy active for {device_name} ({serial}, {preset}{mode_note})"),
+            preset: label.to_string(),
+            message: format!("scrcpy active for {device_name} ({serial}, {label}{mode_note})"),
         })
     }
 

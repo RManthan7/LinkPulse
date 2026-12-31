@@ -24,6 +24,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
@@ -37,6 +39,7 @@ data class LinkPulseUiState(
     val pairedPc: PairedPc? = null,
     val discoveredPc: PairedPc? = null,
     val mode: ConnectionMode = ConnectionMode.WIFI,
+    val activePcHost: String = "",
     val filesSource: FilesSource = FilesSource.PHONE,
     val activeCategory: FileCategory? = null,
     val files: List<FileEntry> = emptyList(),
@@ -82,9 +85,18 @@ class LinkPulseRepository(private val context: Context) {
     private val transferEngine = TransferEngine()
     private val mirrorModule = AppMirrorModule()
 
+    private val initialPc = loadPersistedPc()
+    private val initialMode = if (initialPc != null && initialPc.host == "127.0.0.1" && initialPc.lanHost.isNullOrBlank()) {
+        ConnectionMode.USB
+    } else {
+        ConnectionMode.WIFI
+    }
+
     private val _uiState = MutableStateFlow(
         LinkPulseUiState(
-            pairedPc = loadPersistedPc(),
+            pairedPc = initialPc,
+            mode = initialMode,
+            activePcHost = initialPc?.let { resolveActiveHost(it, initialMode, null) }.orEmpty(),
             hasAllFilesAccess = FileBrowser.hasAllFilesAccess(),
             trackpadSensitivity = prefs.getFloat("trackpad_sens", 1.4f).coerceIn(0.5f, 3.0f),
             geminiApiKey = prefs.getString("gemini_key", "").orEmpty(),
@@ -102,24 +114,88 @@ class LinkPulseRepository(private val context: Context) {
         _uiState.update { it.copy(diagnosticLogs = (listOf(msg) + it.diagnosticLogs).take(20)) }
     }
 
-    private fun effectiveBaseUrl(pc: PairedPc): String {
+    private fun isLoopback(host: String?): Boolean =
+        host.isNullOrBlank() || host == "127.0.0.1" || host == "localhost" || host == "::1"
+
+    private fun detectBluetoothPanHost(): String? = runCatching {
+        val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching null
+        for (iface in ifaces) {
+            val n = iface.name.lowercase(Locale.US)
+            if (!iface.isUp || iface.isLoopback) continue
+            if (n.contains("bt") || n.contains("bnep") || n.contains("pan")) {
+                for (addr in iface.inetAddresses) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        val prefix = ip.substringBeforeLast('.')
+                        return@runCatching "$prefix.1"
+                    }
+                }
+            }
+        }
+        null
+    }.getOrNull()
+
+    private fun bestLanHost(pc: PairedPc, discovered: PairedPc?): String? {
+        pc.lanHost?.takeUnless { isLoopback(it) }?.let { return it }
+        discovered?.host?.takeUnless { isLoopback(it) }?.let { return it }
+        pc.host.takeUnless { isLoopback(it) }?.let { return it }
+        return null
+    }
+
+    private fun resolveActiveHost(pc: PairedPc, mode: ConnectionMode, discovered: PairedPc?): String =
+        when (mode) {
+            ConnectionMode.USB -> "127.0.0.1"
+            ConnectionMode.BLUETOOTH -> detectBluetoothPanHost() ?: bestLanHost(pc, discovered) ?: pc.host
+            ConnectionMode.REMOTE -> pc.tunnelUrl?.takeIf { it.isNotBlank() }?.trimEnd('/') ?: bestLanHost(pc, discovered) ?: pc.host
+            ConnectionMode.WIFI, ConnectionMode.HOTSPOT -> bestLanHost(pc, discovered) ?: pc.host
+        }
+
+    private fun effectiveBaseUrl(pc: PairedPc, modeOverride: ConnectionMode? = null): String {
         val st = _uiState.value
-        return when {
-            st.mode == ConnectionMode.USB || pc.host == "127.0.0.1" -> "http://127.0.0.1:${pc.usbPort}"
-            st.mode == ConnectionMode.REMOTE && !pc.tunnelUrl.isNullOrBlank() -> pc.tunnelUrl.trimEnd('/')
-            else -> "http://${pc.host}:${pc.httpPort}"
+        val mode = modeOverride ?: st.mode
+        return when (mode) {
+            ConnectionMode.USB -> "http://127.0.0.1:${pc.usbPort}"
+            ConnectionMode.REMOTE -> {
+                val tunnel = pc.tunnelUrl?.trim()?.trimEnd('/')
+                if (!tunnel.isNullOrBlank()) tunnel
+                else "http://${bestLanHost(pc, st.discoveredPc) ?: pc.host}:${pc.httpPort}"
+            }
+            ConnectionMode.BLUETOOTH -> {
+                val host = detectBluetoothPanHost() ?: bestLanHost(pc, st.discoveredPc) ?: pc.host
+                "http://$host:${pc.httpPort}"
+            }
+            ConnectionMode.WIFI, ConnectionMode.HOTSPOT -> {
+                val lan = bestLanHost(pc, st.discoveredPc) ?: pc.host
+                "http://$lan:${pc.httpPort}"
+            }
         }
     }
 
     private val discovery = DiscoveryManager(context, scope) { discovered ->
         _uiState.update { st ->
+            val lan = discovered.host.takeUnless { isLoopback(it) }
             val updatedPaired = if (st.pairedPc != null && st.pairedPc.name == discovered.name) {
-                st.pairedPc.copy(host = discovered.host, httpPort = discovered.httpPort, online = true)
+                st.pairedPc.copy(
+                    host = if (st.mode == ConnectionMode.USB) "127.0.0.1" else (lan ?: st.pairedPc.host),
+                    lanHost = lan ?: st.pairedPc.lanHost,
+                    httpPort = discovered.httpPort,
+                    online = true
+                )
             } else {
                 st.pairedPc
             }
-            if (updatedPaired != null) remoteClient.updateTarget(updatedPaired)
-            st.copy(pairedPc = updatedPaired, discoveredPc = discovered)
+            if (updatedPaired != null) {
+                if (lan != null) persistPc(updatedPaired)
+                val target = targetPcForMode(updatedPaired, st.mode, discovered)
+                remoteClient.updateTarget(target, st.mode.label)
+                st.copy(
+                    pairedPc = updatedPaired,
+                    discoveredPc = discovered,
+                    activePcHost = resolveActiveHost(updatedPaired, st.mode, discovered)
+                )
+            } else {
+                st.copy(discoveredPc = discovered)
+            }
         }
     }
 
@@ -129,7 +205,7 @@ class LinkPulseRepository(private val context: Context) {
             val pc = st.pairedPc
             _uiState.update { it.copy(webcamMicEnabled = true, webcamLens = lens, webcamResolution = res) }
             if (pc != null) {
-                WebcamForegroundService.start(context, targetPcForMode(pc, st.mode), lens, res, mic)
+                WebcamForegroundService.start(context, targetPcForMode(pc, st.mode, st.discoveredPc), lens, res, mic)
             }
         } else {
             WebcamForegroundService.stop(context)
@@ -140,7 +216,9 @@ class LinkPulseRepository(private val context: Context) {
     init {
         discovery.start()
         server.start()
-        _uiState.value.pairedPc?.let { remoteClient.updateTarget(it) }
+        initialPc?.let {
+            remoteClient.updateTarget(targetPcForMode(it, initialMode, null), initialMode.label)
+        }
         refreshFiles()
     }
 
@@ -191,31 +269,64 @@ class LinkPulseRepository(private val context: Context) {
         }
     }
 
-    private fun targetPcForMode(pc: PairedPc, mode: ConnectionMode): PairedPc =
-        if (mode == ConnectionMode.USB) pc.copy(host = "127.0.0.1", httpPort = pc.usbPort) else pc
+    private fun targetPcForMode(
+        pc: PairedPc,
+        mode: ConnectionMode,
+        discovered: PairedPc? = _uiState.value.discoveredPc,
+    ): PairedPc =
+        when (mode) {
+            ConnectionMode.USB -> pc.copy(host = "127.0.0.1", httpPort = pc.usbPort)
+            ConnectionMode.BLUETOOTH -> pc.copy(
+                host = detectBluetoothPanHost() ?: bestLanHost(pc, discovered) ?: pc.host,
+                httpPort = LinkPulseProtocol.TRANSFER_HTTP_PORT
+            )
+            ConnectionMode.WIFI, ConnectionMode.HOTSPOT, ConnectionMode.REMOTE -> pc.copy(
+                host = bestLanHost(pc, discovered) ?: pc.host,
+                httpPort = LinkPulseProtocol.TRANSFER_HTTP_PORT
+            )
+        }
+
+    private fun fetchPcFilesAt(baseUrl: String, path: String, token: String?, showHidden: Boolean): Pair<Int, String> {
+        val enc = URLEncoder.encode(path, "UTF-8")
+        val url = URL("$baseUrl/api/files?path=$enc&show_hidden=$showHidden")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 4500
+            readTimeout = 10000
+            token?.let { setRequestProperty("X-LinkPulse-Token", it) }
+        }
+        val code = conn.responseCode
+        val text = if (code in 200..299) conn.inputStream.bufferedReader().readText() else ""
+        conn.disconnect()
+        return code to text
+    }
 
     fun refreshPcFiles(path: String = "") {
-        val pc = _uiState.value.pairedPc ?: run {
+        val st = _uiState.value
+        val pc = st.pairedPc ?: run {
             _uiState.update { it.copy(pcFiles = emptyList(), pcFilesError = "Pair a Windows PC to browse PC files") }
             return
         }
         scope.launch {
-            runCatching {
-                val enc = URLEncoder.encode(path, "UTF-8")
-                val url = URL("${effectiveBaseUrl(pc)}/api/files?path=$enc&show_hidden=${_uiState.value.showHiddenFiles}")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5000
-                    readTimeout = 10000
-                    pc.sessionToken?.let { setRequestProperty("X-LinkPulse-Token", it) }
+            val primaryUrl = effectiveBaseUrl(pc, st.mode)
+            var usedFallback = false
+            val attempt = runCatching {
+                fetchPcFilesAt(primaryUrl, path, pc.sessionToken, st.showHiddenFiles)
+            }.recoverCatching { err ->
+                // Auto-fallback from USB 127.0.0.1:47779 to saved LAN/Hotspot IP if tunnel dropped
+                val lan = bestLanHost(pc, st.discoveredPc)
+                if (st.mode == ConnectionMode.USB && lan != null) {
+                    usedFallback = true
+                    fetchPcFilesAt("http://$lan:${LinkPulseProtocol.TRANSFER_HTTP_PORT}", path, pc.sessionToken, st.showHiddenFiles)
+                } else {
+                    throw err
                 }
-                val code = conn.responseCode
+            }
+
+            attempt.onSuccess { (code, text) ->
                 if (code == 401) {
-                    conn.disconnect()
                     _uiState.update { it.copy(pcFiles = emptyList(), pcFilesError = "Re-pair to access PC files (token rejected)") }
-                    return@launch
+                    return@onSuccess
                 }
-                val text = conn.inputStream.bufferedReader().readText()
-                conn.disconnect()
                 val obj = JSONObject(text)
                 val arr = obj.getJSONArray("entries")
                 val list = mutableListOf<FileEntry>()
@@ -243,7 +354,10 @@ class LinkPulseRepository(private val context: Context) {
                 }
                 val parent = if (obj.isNull("parent")) null else obj.optString("parent")
                 _uiState.update {
+                    val nextMode = if (usedFallback) ConnectionMode.WIFI else it.mode
                     it.copy(
+                        mode = nextMode,
+                        activePcHost = resolveActiveHost(pc, nextMode, it.discoveredPc),
                         pcFiles = list,
                         pcCurrentPath = obj.optString("path", path),
                         pcParentPath = parent,
@@ -251,7 +365,12 @@ class LinkPulseRepository(private val context: Context) {
                     )
                 }
             }.onFailure { err ->
-                _uiState.update { it.copy(pcFilesError = "Cannot reach PC: ${err.message}") }
+                val hint = if (st.mode == ConnectionMode.USB) {
+                    "USB tunnel offline ($primaryUrl) — plug in USB Debugging or switch to Wi-Fi/Hotspot"
+                } else {
+                    "Cannot reach PC ($primaryUrl): ${err.message}"
+                }
+                _uiState.update { it.copy(pcFilesError = hint) }
             }
         }
     }
@@ -288,8 +407,38 @@ class LinkPulseRepository(private val context: Context) {
 
     fun selectMode(mode: ConnectionMode) {
         _uiState.update { st ->
-            st.pairedPc?.let { remoteClient.updateTarget(targetPcForMode(it, mode)) }
-            st.copy(mode = mode)
+            val pc = st.pairedPc
+            val resolvedHost = pc?.let { resolveActiveHost(it, mode, st.discoveredPc) }.orEmpty()
+            if (pc != null) {
+                val target = targetPcForMode(pc, mode, st.discoveredPc)
+                remoteClient.updateTarget(target, mode.label)
+                if (st.webcamMicEnabled) {
+                    WebcamForegroundService.start(context, target, st.webcamLens, st.webcamResolution, true)
+                }
+            }
+            val transport = when (mode) {
+                ConnectionMode.USB -> "TCP USB"
+                ConnectionMode.BLUETOOTH -> "UDP Bluetooth"
+                ConnectionMode.REMOTE -> "HTTPS Tunnel"
+                ConnectionMode.HOTSPOT -> "UDP Hotspot"
+                ConnectionMode.WIFI -> "UDP Wi-Fi"
+            }
+            st.copy(
+                mode = mode,
+                activePcHost = resolvedHost,
+                remoteLatencyMs = null,
+                remoteTransport = transport,
+                webcamStatus = if (st.webcamMicEnabled && pc != null) {
+                    "Reconnecting → $resolvedHost:${pc.webcamPort}"
+                } else st.webcamStatus,
+                remoteStatus = if (mode == ConnectionMode.BLUETOOTH && detectBluetoothPanHost() == null) {
+                    "Enable Bluetooth tethering (PAN) or switch to Wi-Fi/Hotspot"
+                } else if ((mode == ConnectionMode.WIFI || mode == ConnectionMode.HOTSPOT) && isLoopback(resolvedHost)) {
+                    "No PC LAN/Hotspot IP saved — scan QR on ${mode.label}"
+                } else {
+                    "Route: ${mode.label} ($resolvedHost)"
+                }
+            )
         }
         if (_uiState.value.filesSource == FilesSource.PC) {
             refreshPcFiles(_uiState.value.pcCurrentPath)
@@ -677,9 +826,19 @@ class LinkPulseRepository(private val context: Context) {
         scope.launch {
             val res = PairingClient.pairWithPin(context, targetHost, LinkPulseProtocol.TRANSFER_HTTP_PORT, pin)
             res.onSuccess { pc ->
-                persistPc(pc)
-                remoteClient.updateTarget(pc)
-                _uiState.update { it.copy(pairedPc = pc, pairingStatusMessage = "Paired with ${pc.name}!") }
+                val lan = targetHost.takeUnless { isLoopback(it) }
+                val nextMode = if (lan != null) ConnectionMode.WIFI else ConnectionMode.USB
+                val enriched = pc.copy(lanHost = lan ?: _uiState.value.pairedPc?.lanHost)
+                persistPc(enriched)
+                remoteClient.updateTarget(targetPcForMode(enriched, nextMode), nextMode.label)
+                _uiState.update {
+                    it.copy(
+                        pairedPc = enriched,
+                        mode = nextMode,
+                        activePcHost = resolveActiveHost(enriched, nextMode, it.discoveredPc),
+                        pairingStatusMessage = "Paired with ${enriched.name}!"
+                    )
+                }
             }.onFailure { err ->
                 _uiState.update { it.copy(pairingStatusMessage = "Pairing failed: ${err.message}") }
                 logError("Pairing failed: ${err.message}")
@@ -693,15 +852,25 @@ class LinkPulseRepository(private val context: Context) {
         scope.launch {
             val res = PairingClient.pairWithPin(context, payload.host, payload.port, payload.pin)
             res.onSuccess { pc ->
+                val lan = payload.host.takeUnless { isLoopback(it) }
+                val nextMode = if (lan != null) ConnectionMode.WIFI else ConnectionMode.USB
                 val full = pc.copy(
+                    lanHost = lan ?: _uiState.value.pairedPc?.lanHost,
                     webcamPort = payload.webcamPort,
                     usbPort = payload.usbPort,
                     remotePort = payload.remotePort,
                     tunnelUrl = payload.tunnelUrl ?: pc.tunnelUrl
                 )
                 persistPc(full)
-                remoteClient.updateTarget(full)
-                _uiState.update { it.copy(pairedPc = full, pairingStatusMessage = "Paired with ${full.name} via QR!") }
+                remoteClient.updateTarget(targetPcForMode(full, nextMode), nextMode.label)
+                _uiState.update {
+                    it.copy(
+                        pairedPc = full,
+                        mode = nextMode,
+                        activePcHost = resolveActiveHost(full, nextMode, it.discoveredPc),
+                        pairingStatusMessage = "Paired with ${full.name} via QR!"
+                    )
+                }
             }.onFailure { err ->
                 _uiState.update { it.copy(pairingStatusMessage = "QR pairing failed: ${err.message}") }
                 logError("QR pairing failed: ${err.message}")
@@ -711,10 +880,15 @@ class LinkPulseRepository(private val context: Context) {
 
     fun useUsbFallback() {
         val prev = _uiState.value.pairedPc
+        val savedLan = prev?.lanHost?.takeUnless { isLoopback(it) }
+            ?: _uiState.value.discoveredPc?.host?.takeUnless { isLoopback(it) }
+            ?: prev?.host?.takeUnless { isLoopback(it) }
         val pc = PairedPc(
             name = prev?.name ?: _uiState.value.discoveredPc?.name ?: "USB PC",
             host = "127.0.0.1",
-            httpPort = LinkPulseProtocol.ADB_REVERSE_PORT,
+            lanHost = savedLan,
+            httpPort = LinkPulseProtocol.TRANSFER_HTTP_PORT,
+            usbPort = LinkPulseProtocol.ADB_REVERSE_PORT,
             webcamPort = LinkPulseProtocol.WEBCAM_TCP_PORT,
             remotePort = LinkPulseProtocol.REMOTE_PORT,
             tunnelUrl = prev?.tunnelUrl,
@@ -723,11 +897,12 @@ class LinkPulseRepository(private val context: Context) {
             online = true
         )
         persistPc(pc)
-        remoteClient.updateTarget(pc)
+        remoteClient.updateTarget(targetPcForMode(pc, ConnectionMode.USB), ConnectionMode.USB.label)
         _uiState.update {
             it.copy(
                 mode = ConnectionMode.USB,
                 pairedPc = pc,
+                activePcHost = "127.0.0.1",
                 pairingStatusMessage = "USB ADB bridge active (127.0.0.1:${LinkPulseProtocol.ADB_REVERSE_PORT})"
             )
         }
@@ -736,10 +911,11 @@ class LinkPulseRepository(private val context: Context) {
     fun unpairPc() {
         WebcamForegroundService.stop(context)
         remoteClient.updateTarget(null)
-        prefs.edit().remove("host").remove("name").remove("token").remove("tunnelUrl").apply()
+        prefs.edit().remove("host").remove("lanHost").remove("name").remove("token").remove("tunnelUrl").apply()
         _uiState.update {
             it.copy(
                 pairedPc = null,
+                activePcHost = "",
                 pcFiles = emptyList(),
                 webcamMicEnabled = false,
                 webcamStatus = "Standby",
@@ -753,6 +929,7 @@ class LinkPulseRepository(private val context: Context) {
         prefs.edit()
             .putString("name", pc.name)
             .putString("host", pc.host)
+            .putString("lanHost", pc.lanHost)
             .putInt("httpPort", pc.httpPort)
             .putInt("usbPort", pc.usbPort)
             .putInt("webcamPort", pc.webcamPort)
@@ -764,10 +941,13 @@ class LinkPulseRepository(private val context: Context) {
 
     private fun loadPersistedPc(): PairedPc? {
         val host = prefs.getString("host", null) ?: return null
+        val lanHost = prefs.getString("lanHost", null)?.takeUnless { isLoopback(it) }
+            ?: host.takeUnless { isLoopback(it) }
         val name = prefs.getString("name", "LinkPulse PC") ?: "LinkPulse PC"
         return PairedPc(
             name = name,
             host = host,
+            lanHost = lanHost,
             httpPort = prefs.getInt("httpPort", LinkPulseProtocol.TRANSFER_HTTP_PORT),
             usbPort = prefs.getInt("usbPort", LinkPulseProtocol.ADB_REVERSE_PORT),
             webcamPort = prefs.getInt("webcamPort", LinkPulseProtocol.WEBCAM_TCP_PORT),
