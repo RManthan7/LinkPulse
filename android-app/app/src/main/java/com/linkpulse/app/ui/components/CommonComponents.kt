@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +31,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.linkpulse.app.R
@@ -52,7 +54,6 @@ fun TopHeader(
     }
     val statusText = when {
         pairedPc == null -> "Not paired"
-        pairedPc.online -> "${pairedPc.name}$routeSuffix"
         else -> "${pairedPc.name}$routeSuffix"
     }
     val statusColor = when {
@@ -69,7 +70,10 @@ fun TopHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier
                         .size(34.dp)
@@ -84,27 +88,37 @@ fun TopHeader(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "LinkPulse",
                         color = LinkPulseColors.OnSurface,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        lineHeight = 16.sp
+                        lineHeight = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = statusText,
                         color = statusColor,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
-                        lineHeight = 13.sp
+                        lineHeight = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Row(
+                modifier = Modifier.wrapContentWidth(unbounded = false),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
                     modifier = Modifier
+                        .wrapContentWidth(unbounded = false)
                         .clip(CircleShape)
                         .background(LinkPulseColors.SurfaceContainerHigh)
                         .border(1.dp, LinkPulseColors.OutlineVariant, CircleShape)
@@ -122,7 +136,10 @@ fun TopHeader(
                         text = speedLabel,
                         color = if (speedLabel == "Paused") LinkPulseColors.StatusWarning else LinkPulseColors.Primary,
                         fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = FontFamily.Monospace,
+                        softWrap = false,
+                        maxLines = 1,
+                        modifier = Modifier.wrapContentWidth(unbounded = false)
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))

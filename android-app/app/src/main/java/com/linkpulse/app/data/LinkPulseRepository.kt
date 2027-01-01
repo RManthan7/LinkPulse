@@ -652,7 +652,7 @@ class LinkPulseRepository(private val context: Context) {
                     connectTimeout = 2500
                     readTimeout = 2500
                     doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     setRequestProperty("Connection", "close")
                     pc.sessionToken?.let { setRequestProperty("X-LinkPulse-Token", it) }
                     setFixedLengthStreamingMode(payload.size)
@@ -660,7 +660,7 @@ class LinkPulseRepository(private val context: Context) {
                 conn.outputStream.use { it.write(payload); it.flush() }
                 val code = conn.responseCode
                 val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                    ?.bufferedReader()?.readText().orEmpty()
+                    ?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
                 conn.disconnect()
                 if (code == 401) {
                     _uiState.update { it.copy(remoteStatus = "Re-pair required (token rejected)") }
@@ -669,8 +669,14 @@ class LinkPulseRepository(private val context: Context) {
                     val msg = runCatching { JSONObject(body).optString("message", action) }.getOrDefault(action)
                     _uiState.update { it.copy(remoteStatus = msg) }
                 } else {
-                    _uiState.update { it.copy(remoteStatus = "Remote failed (HTTP $code)") }
-                    logError("Remote failed (HTTP $code)")
+                    val errDetail = runCatching { JSONObject(body).optString("error", "") }.getOrDefault("")
+                    _uiState.update {
+                        it.copy(
+                            remoteStatus = if (errDetail.isNotBlank()) "Remote failed: $errDetail"
+                            else "Remote failed (HTTP $code)"
+                        )
+                    }
+                    logError("Remote failed (HTTP $code): $errDetail")
                 }
             }.onFailure { err ->
                 _uiState.update { it.copy(remoteStatus = "Unreachable: ${err.message}") }
@@ -680,8 +686,14 @@ class LinkPulseRepository(private val context: Context) {
     }
 
     fun pushClipboardToPc() {
-        val pc = _uiState.value.pairedPc ?: return
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val pc = _uiState.value.pairedPc ?: run {
+            _uiState.update { it.copy(remoteStatus = "Pair a Windows PC first") }
+            return
+        }
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: run {
+            _uiState.update { it.copy(remoteStatus = "Clipboard service unavailable") }
+            return
+        }
         val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
         if (clipText.isEmpty()) {
             _uiState.update { it.copy(remoteStatus = "Phone clipboard is empty") }
@@ -696,17 +708,33 @@ class LinkPulseRepository(private val context: Context) {
                     connectTimeout = 3000
                     readTimeout = 3000
                     doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("Connection", "close")
                     pc.sessionToken?.let { setRequestProperty("X-LinkPulse-Token", it) }
                     setFixedLengthStreamingMode(payload.size)
                 }
                 conn.outputStream.use { it.write(payload); it.flush() }
                 val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
                 conn.disconnect()
-                if (code in 200..299) {
-                    _uiState.update { it.copy(remoteStatus = "Sent ${clipText.length} chars to PC clipboard") }
-                } else {
-                    _uiState.update { it.copy(remoteStatus = "Clipboard push failed (HTTP $code)") }
+                when {
+                    code == 401 -> {
+                        _uiState.update { it.copy(remoteStatus = "Re-pair required (clipboard token rejected)") }
+                        logError("HTTP 401 on POST /api/clipboard")
+                    }
+                    code in 200..299 -> {
+                        _uiState.update { it.copy(remoteStatus = "Copied ${clipText.length} chars to PC clipboard") }
+                    }
+                    else -> {
+                        val errDetail = runCatching { JSONObject(body).optString("error", "") }.getOrDefault("")
+                        _uiState.update {
+                            it.copy(
+                                remoteStatus = if (errDetail.isNotBlank()) "Clipboard push failed: $errDetail"
+                                else "Clipboard push failed (HTTP $code)"
+                            )
+                        }
+                    }
                 }
             }.onFailure { err ->
                 _uiState.update { it.copy(remoteStatus = "Clipboard push error: ${err.message}") }
@@ -715,21 +743,48 @@ class LinkPulseRepository(private val context: Context) {
     }
 
     fun pullClipboardFromPc() {
-        val pc = _uiState.value.pairedPc ?: return
+        val pc = _uiState.value.pairedPc ?: run {
+            _uiState.update { it.copy(remoteStatus = "Pair a Windows PC first") }
+            return
+        }
         scope.launch {
             runCatching {
                 val url = URL("${effectiveBaseUrl(pc)}/api/clipboard")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 3000
                     readTimeout = 3000
+                    setRequestProperty("Connection", "close")
                     pc.sessionToken?.let { setRequestProperty("X-LinkPulse-Token", it) }
                 }
-                val text = conn.inputStream.bufferedReader().readText()
+                val code = conn.responseCode
+                val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
                 conn.disconnect()
-                val pcText = JSONObject(text).optString("text", "")
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("LinkPulse PC", pcText))
-                _uiState.update { it.copy(remoteStatus = "Copied ${pcText.length} chars from PC clipboard") }
+                when {
+                    code == 401 -> {
+                        _uiState.update { it.copy(remoteStatus = "Re-pair required (clipboard token rejected)") }
+                        logError("HTTP 401 on GET /api/clipboard")
+                    }
+                    code in 200..299 -> {
+                        val pcText = JSONObject(text).optString("text", "")
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        if (pcText.isEmpty()) {
+                            _uiState.update { it.copy(remoteStatus = "PC clipboard is empty") }
+                        } else {
+                            cm?.setPrimaryClip(ClipData.newPlainText("LinkPulse PC", pcText))
+                            _uiState.update { it.copy(remoteStatus = "Copied ${pcText.length} chars from PC clipboard") }
+                        }
+                    }
+                    else -> {
+                        val errDetail = runCatching { JSONObject(text).optString("error", "") }.getOrDefault("")
+                        _uiState.update {
+                            it.copy(
+                                remoteStatus = if (errDetail.isNotBlank()) "Clipboard pull failed: $errDetail"
+                                else "Clipboard pull failed (HTTP $code)"
+                            )
+                        }
+                    }
+                }
             }.onFailure { err ->
                 _uiState.update { it.copy(remoteStatus = "Clipboard pull error: ${err.message}") }
             }

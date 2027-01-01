@@ -231,15 +231,19 @@ impl PcRemoteModule {
             const MOUSEEVENTF_WHEEL: u32 = 0x0800;
             const MOUSEEVENTF_HWHEEL: u32 = 0x1000;
 
-            let press_key = |vk: u8| unsafe {
-                keybd_event(vk, 0, 0, 0);
-                keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+            let press_key = |vk: u8| {
+                send_vk_key(vk, false);
+                send_vk_key(vk, true);
             };
-            let press_combo = |mod_vk: u8, key_vk: u8| unsafe {
-                keybd_event(mod_vk, 0, 0, 0);
-                keybd_event(key_vk, 0, 0, 0);
-                keybd_event(key_vk, 0, KEYEVENTF_KEYUP, 0);
-                keybd_event(mod_vk, 0, KEYEVENTF_KEYUP, 0);
+            let press_combo = |mod_vk: u8, key_vk: u8| {
+                // Guarantee clean down -> hold -> up -> modifier release so Ctrl/Alt/Win never stick
+                send_vk_key(mod_vk, false);
+                std::thread::sleep(std::time::Duration::from_millis(8));
+                send_vk_key(key_vk, false);
+                std::thread::sleep(std::time::Duration::from_millis(8));
+                send_vk_key(key_vk, true);
+                std::thread::sleep(std::time::Duration::from_millis(6));
+                send_vk_key(mod_vk, true);
             };
 
             match action {
@@ -328,7 +332,7 @@ impl PcRemoteModule {
                     if s.is_empty() {
                         return Ok("Nothing to type".into());
                     }
-                    send_unicode_text(s);
+                    send_unicode_text(s)?;
                     Ok(format!("Typed {} char(s)", s.chars().count()))
                 }
                 "mouse_move" => {
@@ -472,15 +476,26 @@ mod win32 {
     }
 
     const INPUT_KEYBOARD: u32 = 1;
-    const KEYEVENTF_UNICODE: u32 = 0x0004;
+    const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
     const KEYEVENTF_KEYUP: u32 = 0x0002;
+    const KEYEVENTF_UNICODE: u32 = 0x0004;
+    const MAPVK_VK_TO_VSC: u32 = 0;
     const CF_UNICODETEXT: u32 = 13;
     const GMEM_MOVEABLE: u32 = 0x0002;
+    const VK_RETURN_U8: u8 = 0x0D;
+    const VK_TAB_U8: u8 = 0x09;
+    const VK_LWIN_U8: u8 = 0x5B;
+    const VK_MEDIA_NEXT_U8: u8 = 0xB0;
+    const VK_MEDIA_PREV_U8: u8 = 0xB1;
+    const VK_MEDIA_PLAY_PAUSE_U8: u8 = 0xB3;
+    const VK_VOLUME_MUTE_U8: u8 = 0xAD;
+    const VK_VOLUME_DOWN_U8: u8 = 0xAE;
+    const VK_VOLUME_UP_U8: u8 = 0xAF;
 
     #[link(name = "user32")]
     extern "system" {
         pub fn LockWorkStation() -> i32;
-        pub fn keybd_event(b_vk: u8, b_scan: u8, dw_flags: u32, dw_extra_info: usize);
+        pub fn MapVirtualKeyW(u_code: u32, u_map_type: u32) -> u32;
         pub fn GetCursorPos(lp_point: *mut POINT) -> i32;
         pub fn SetCursorPos(x: i32, y: i32) -> i32;
         pub fn mouse_event(dw_flags: u32, dx: u32, dy: u32, dw_data: u32, dw_extra_info: usize);
@@ -495,6 +510,7 @@ mod win32 {
     #[link(name = "kernel32")]
     extern "system" {
         pub fn GlobalAlloc(u_flags: u32, dw_bytes: usize) -> isize;
+        pub fn GlobalFree(h_mem: isize) -> isize;
         pub fn GlobalLock(h_mem: isize) -> *mut u16;
         pub fn GlobalUnlock(h_mem: isize) -> i32;
     }
@@ -504,49 +520,135 @@ mod win32 {
         pub fn SetSuspendState(hibernate: u8, force_critical: u8, disable_wake_event: u8) -> u8;
     }
 
-    pub fn send_unicode_text(s: &str) {
-        let units: Vec<u16> = s.encode_utf16().collect();
-        let mut inputs: Vec<INPUT> = Vec::with_capacity(units.len() * 2);
-        for u in units {
-            inputs.push(INPUT {
-                type_: INPUT_KEYBOARD,
-                u: INPUT_UNION {
-                    ki: KEYBDINPUT {
-                        w_vk: 0,
-                        w_scan: u,
-                        dw_flags: KEYEVENTF_UNICODE,
-                        time: 0,
-                        dw_extra_info: 0,
-                    },
-                },
-            });
-            inputs.push(INPUT {
-                type_: INPUT_KEYBOARD,
-                u: INPUT_UNION {
-                    ki: KEYBDINPUT {
-                        w_vk: 0,
-                        w_scan: u,
-                        dw_flags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                        time: 0,
-                        dw_extra_info: 0,
-                    },
-                },
-            });
-        }
+    fn is_extended_vk(vk: u8) -> bool {
+        matches!(
+            vk,
+            VK_LWIN_U8
+                | VK_MEDIA_NEXT_U8
+                | VK_MEDIA_PREV_U8
+                | VK_MEDIA_PLAY_PAUSE_U8
+                | VK_VOLUME_MUTE_U8
+                | VK_VOLUME_DOWN_U8
+                | VK_VOLUME_UP_U8
+        )
+    }
+
+    pub fn send_vk_key(vk: u8, key_up: bool) {
         unsafe {
-            SendInput(
-                inputs.len() as u32,
-                inputs.as_ptr(),
-                std::mem::size_of::<INPUT>() as i32,
-            );
+            let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16;
+            let mut flags = 0u32;
+            if is_extended_vk(vk) {
+                flags |= KEYEVENTF_EXTENDEDKEY;
+            }
+            if key_up {
+                flags |= KEYEVENTF_KEYUP;
+            }
+            let input = INPUT {
+                type_: INPUT_KEYBOARD,
+                u: INPUT_UNION {
+                    ki: KEYBDINPUT {
+                        w_vk: vk as u16,
+                        w_scan: scan,
+                        dw_flags: flags,
+                        time: 0,
+                        dw_extra_info: 0,
+                    },
+                },
+            };
+            SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
         }
     }
 
-    pub fn read_clipboard_unicode() -> Result<String, String> {
-        unsafe {
-            if OpenClipboard(0) == 0 {
-                return Err("Could not open Windows clipboard".into());
+    pub fn send_unicode_text(s: &str) -> Result<(), String> {
+        let mut inputs: Vec<INPUT> = Vec::with_capacity(s.len() * 2);
+        for ch in s.chars() {
+            match ch {
+                '\r' => continue,
+                '\n' => {
+                    let scan = unsafe { MapVirtualKeyW(VK_RETURN_U8 as u32, MAPVK_VK_TO_VSC) as u16 };
+                    inputs.push(INPUT {
+                        type_: INPUT_KEYBOARD,
+                        u: INPUT_UNION {
+                            ki: KEYBDINPUT { w_vk: VK_RETURN_U8 as u16, w_scan: scan, dw_flags: 0, time: 0, dw_extra_info: 0 },
+                        },
+                    });
+                    inputs.push(INPUT {
+                        type_: INPUT_KEYBOARD,
+                        u: INPUT_UNION {
+                            ki: KEYBDINPUT { w_vk: VK_RETURN_U8 as u16, w_scan: scan, dw_flags: KEYEVENTF_KEYUP, time: 0, dw_extra_info: 0 },
+                        },
+                    });
+                }
+                '\t' => {
+                    let scan = unsafe { MapVirtualKeyW(VK_TAB_U8 as u32, MAPVK_VK_TO_VSC) as u16 };
+                    inputs.push(INPUT {
+                        type_: INPUT_KEYBOARD,
+                        u: INPUT_UNION {
+                            ki: KEYBDINPUT { w_vk: VK_TAB_U8 as u16, w_scan: scan, dw_flags: 0, time: 0, dw_extra_info: 0 },
+                        },
+                    });
+                    inputs.push(INPUT {
+                        type_: INPUT_KEYBOARD,
+                        u: INPUT_UNION {
+                            ki: KEYBDINPUT { w_vk: VK_TAB_U8 as u16, w_scan: scan, dw_flags: KEYEVENTF_KEYUP, time: 0, dw_extra_info: 0 },
+                        },
+                    });
+                }
+                other => {
+                    let mut buf = [0u16; 2];
+                    let encoded = other.encode_utf16(&mut buf);
+                    for &u in encoded.iter() {
+                        inputs.push(INPUT {
+                            type_: INPUT_KEYBOARD,
+                            u: INPUT_UNION {
+                                ki: KEYBDINPUT { w_vk: 0, w_scan: u, dw_flags: KEYEVENTF_UNICODE, time: 0, dw_extra_info: 0 },
+                            },
+                        });
+                        inputs.push(INPUT {
+                            type_: INPUT_KEYBOARD,
+                            u: INPUT_UNION {
+                                ki: KEYBDINPUT { w_vk: 0, w_scan: u, dw_flags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time: 0, dw_extra_info: 0 },
+                            },
+                        });
+                    }
+                }
             }
+        }
+        if inputs.is_empty() {
+            return Ok(());
+        }
+        // Send in small batches so Electron/browser/terminal apps never drop long strings
+        for chunk in inputs.chunks(32) {
+            let sent = unsafe {
+                SendInput(
+                    chunk.len() as u32,
+                    chunk.as_ptr(),
+                    std::mem::size_of::<INPUT>() as i32,
+                )
+            };
+            if sent == 0 {
+                return Err("Windows blocked keyboard input (click inside a non-admin window first)".into());
+            }
+            if inputs.len() > 32 {
+                std::thread::sleep(std::time::Duration::from_millis(4));
+            }
+        }
+        Ok(())
+    }
+
+    fn open_clipboard_retry() -> Result<(), String> {
+        for _ in 0..5 {
+            if unsafe { OpenClipboard(0) } != 0 {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        Err("Windows clipboard is busy — try again".into())
+    }
+
+    pub fn read_clipboard_unicode() -> Result<String, String> {
+        open_clipboard_retry()?;
+        unsafe {
             let h = GetClipboardData(CF_UNICODETEXT);
             let mut result = String::new();
             if h != 0 {
@@ -570,10 +672,8 @@ mod win32 {
         let mut utf16: Vec<u16> = text.encode_utf16().collect();
         utf16.push(0);
         let bytes = utf16.len() * 2;
+        open_clipboard_retry()?;
         unsafe {
-            if OpenClipboard(0) == 0 {
-                return Err("Could not open Windows clipboard".into());
-            }
             EmptyClipboard();
             let h = GlobalAlloc(GMEM_MOVEABLE, bytes);
             if h == 0 {
@@ -581,10 +681,17 @@ mod win32 {
                 return Err("GlobalAlloc failed".into());
             }
             let p = GlobalLock(h);
-            if !p.is_null() {
-                ptr::copy_nonoverlapping(utf16.as_ptr(), p, utf16.len());
-                GlobalUnlock(h);
-                SetClipboardData(CF_UNICODETEXT, h);
+            if p.is_null() {
+                GlobalFree(h);
+                CloseClipboard();
+                return Err("GlobalLock failed".into());
+            }
+            ptr::copy_nonoverlapping(utf16.as_ptr(), p, utf16.len());
+            GlobalUnlock(h);
+            if SetClipboardData(CF_UNICODETEXT, h) == 0 {
+                GlobalFree(h);
+                CloseClipboard();
+                return Err("SetClipboardData failed".into());
             }
             CloseClipboard();
             Ok(())

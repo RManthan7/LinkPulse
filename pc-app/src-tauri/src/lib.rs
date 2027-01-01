@@ -367,6 +367,17 @@ fn start_scrcpy(
 }
 
 #[tauri::command]
+async fn pair_wifi_adb(
+    addr: String,
+    code: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let msg = linkpulse_core::adb::pair_wireless_adb(&addr, &code).await?;
+    let _ = state.engine.refresh_devices_with_force(true).await;
+    Ok(msg)
+}
+
+#[tauri::command]
 async fn connect_wifi_adb(
     host: String,
     state: State<'_, AppState>,
@@ -609,6 +620,7 @@ pub fn run() {
             stop_scrcpy,
             get_scrcpy_status,
             set_connection_mode,
+            pair_wifi_adb,
             connect_wifi_adb,
             list_phone_apps,
             install_cli_tools,

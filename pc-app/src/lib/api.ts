@@ -347,6 +347,10 @@ export async function startScrcpySession(
   };
 }
 
+export async function pairWifiAdb(addr: string, code: string): Promise<string> {
+  return tauriInvoke<string>('pair_wifi_adb', { addr, code });
+}
+
 export async function connectWifiAdb(host: string): Promise<string> {
   return tauriInvoke<string>('connect_wifi_adb', { host });
 }

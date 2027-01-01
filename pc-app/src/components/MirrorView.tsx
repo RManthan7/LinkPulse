@@ -20,6 +20,7 @@ import {
   installCliTools,
   isTauriRuntime,
   listPhoneApps,
+  pairWifiAdb,
   sendDeviceControl,
   startScrcpySession,
   stopScrcpySession,
@@ -50,6 +51,8 @@ export const MirrorView: React.FC<MirrorViewProps> = ({
   const [newDisplay, setNewDisplay] = useState(true);
   const [selectedPkg, setSelectedPkg] = useState('');
   const [apps, setApps] = useState<string[]>([]);
+  const [pairAddr, setPairAddr] = useState('');
+  const [pairCode, setPairCode] = useState('');
   const [wifiAddr, setWifiAddr] = useState('');
   const [installing, setInstalling] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
@@ -61,7 +64,7 @@ export const MirrorView: React.FC<MirrorViewProps> = ({
 
   useEffect(() => {
     if (device?.host && !device.adbSerial && !wifiAddr) {
-      setWifiAddr(`${device.host}:5555`);
+      setWifiAddr(`${device.host}:`);
     }
   }, [device?.host, device?.adbSerial]);
 
@@ -171,6 +174,21 @@ export const MirrorView: React.FC<MirrorViewProps> = ({
       setTimeout(() => setCopiedCmd(false), 1500);
     } catch {
       // Clipboard unavailable
+    }
+  };
+
+  const handlePairWifi = async () => {
+    if (!isTauriRuntime()) return;
+    setErrorMsg(null);
+    setStatusMsg(`Pairing Wireless Debugging at ${pairAddr || 'phone'}...`);
+    try {
+      const msg = await pairWifiAdb(pairAddr, pairCode);
+      setStatusMsg(`Paired! ${msg} — Now enter the main IP:PORT below and click Connect.`);
+      setPairCode('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      onLogError?.('wifi-adb-pair', msg);
     }
   };
 
@@ -313,30 +331,74 @@ export const MirrorView: React.FC<MirrorViewProps> = ({
         </div>
       )}
 
-      {/* Wi-Fi ADB Auto-Connect Helper */}
-      <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-3.5 flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2 text-xs text-dark-primary font-semibold shrink-0">
-          <Wifi className="w-4 h-4 shrink-0" />
-          <span>Wi-Fi ADB Connect</span>
+      {/* Android 11+ Wireless Debugging Pair & Connect Helper */}
+      <div className="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs text-dark-primary font-semibold">
+            <Wifi className="w-4 h-4 shrink-0" />
+            <span>Wireless Debugging (Android 11+) &amp; Wi-Fi ADB</span>
+          </div>
+          <span className="font-mono text-[10px] text-dark-on-surface-variant">
+            Developer Options → Wireless debugging (read-only pair/connect)
+          </span>
         </div>
-        <input
-          type="text"
-          value={wifiAddr}
-          onChange={(e) => setWifiAddr(e.target.value)}
-          placeholder="192.168.1.12:5555"
-          className="flex-1 min-w-[160px] rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant px-3 py-1.5 font-mono text-xs text-dark-on-surface outline-none focus:border-dark-primary"
-        />
-        <button
-          type="button"
-          onClick={handleConnectWifi}
-          className="px-3 py-1.5 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant hover:border-dark-primary text-xs font-medium text-dark-on-surface"
-        >
-          Connect
-        </button>
-        {(isWifiDevice || (errorMsg && errorMsg.toLowerCase().includes('adb'))) && (
-          <p className="w-full font-mono text-[11px] text-dark-on-surface-variant">
-            Tip: Enable <span className="text-dark-on-surface">Wireless Debugging</span> on your phone, or plug in USB once and run{' '}
-            <span className="text-dark-primary">adb tcpip 5555</span>.
+
+        {/* Step 1: Pair with pairing code */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-mono text-dark-on-surface-variant w-14 shrink-0">1. Pair</span>
+          <input
+            type="text"
+            value={pairAddr}
+            onChange={(e) => setPairAddr(e.target.value)}
+            placeholder="Pairing IP:PORT (e.g. 192.168.1.12:37123)"
+            className="flex-1 min-w-[180px] rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant px-3 py-1.5 font-mono text-xs text-dark-on-surface outline-none focus:border-dark-primary"
+          />
+          <input
+            type="text"
+            value={pairCode}
+            onChange={(e) => setPairCode(e.target.value)}
+            placeholder="6-digit code"
+            maxLength={7}
+            className="w-28 rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant px-3 py-1.5 font-mono text-xs text-dark-on-surface outline-none focus:border-dark-primary"
+          />
+          <button
+            type="button"
+            onClick={handlePairWifi}
+            className="px-3 py-1.5 rounded-lg bg-dark-surface-container-high border border-dark-primary/40 hover:border-dark-primary text-xs font-medium text-dark-primary"
+          >
+            Pair
+          </button>
+        </div>
+
+        {/* Step 2: Connect using main Wireless Debugging IP:PORT */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-mono text-dark-on-surface-variant w-14 shrink-0">2. Conn</span>
+          <input
+            type="text"
+            value={wifiAddr}
+            onChange={(e) => setWifiAddr(e.target.value)}
+            placeholder="Connect IP:PORT (e.g. 192.168.1.12:41235)"
+            className="flex-1 min-w-[180px] rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant px-3 py-1.5 font-mono text-xs text-dark-on-surface outline-none focus:border-dark-primary"
+          />
+          <button
+            type="button"
+            onClick={handleConnectWifi}
+            className="px-3 py-1.5 rounded-lg bg-dark-primary text-dark-on-primary text-xs font-semibold"
+          >
+            Connect
+          </button>
+        </div>
+
+        <p className="font-mono text-[10px] text-dark-on-surface-variant leading-relaxed">
+          Android 11+: Pair once using the <span className="text-dark-on-surface">pairing port + 6-digit code</span>, then connect with the main Wireless Debugging <span className="text-dark-primary">IP:PORT</span> (port is dynamic, not always 5555). For USB phones, just plug in and click Launch.
+        </p>
+        {(isWifiDevice || errorMsg) && (
+          <p className="font-mono text-[11px] text-dark-on-surface-variant break-words">
+            {errorMsg ? (
+              <span className="text-status-warning">{errorMsg}</span>
+            ) : (
+              statusMsg
+            )}
           </p>
         )}
       </div>

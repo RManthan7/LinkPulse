@@ -249,11 +249,47 @@ pub async fn setup_usb_tunnels(serial: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Connects to an Android phone over Wi-Fi ADB (`<ip>:<port>`, defaulting port to 5555).
+/// Pairs with an Android 11+ phone using Wireless Debugging (`adb pair <ip>:<pairing_port> <code>`).
+/// Strictly read-only pairing command — never modifies system partitions, bootloader, or security settings.
+pub async fn pair_wireless_adb(ip_and_port: &str, code: &str) -> Result<String, String> {
+    let addr = ip_and_port.trim();
+    let pin = code.trim().replace([' ', '-'], "");
+    if addr.is_empty() || !addr.contains(':') {
+        return Err("Enter the pairing IP:PORT shown under 'Pair device with pairing code' (e.g., 192.168.1.12:37123)".into());
+    }
+    if pin.len() != 6 || !pin.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Enter the 6-digit Wi-Fi pairing code shown on your phone".into());
+    }
+    let adb = resolve_tool_path("adb");
+    let out = silent_tokio_cmd(&adb)
+        .args(["pair", addr, &pin])
+        .output()
+        .await
+        .map_err(|e| format!("adb not found ({adb}): {e}"))?;
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+    .trim()
+    .to_string();
+    let lower = text.to_lowercase();
+    if lower.contains("successfully paired") {
+        reset_adb_backoff();
+        Ok(text)
+    } else {
+        Err(format!(
+            "{} — Keep the 'Pair device with pairing code' dialog open on your phone and verify IP:PORT and 6-digit code.",
+            if text.is_empty() { "adb pair failed".to_string() } else { text }
+        ))
+    }
+}
+
+/// Connects to an Android phone over Wi-Fi ADB (`<ip>:<port>`, supporting Android 11+ dynamic Wireless Debugging ports).
 pub async fn connect_wifi_adb(host_or_addr: &str) -> Result<String, String> {
     let trimmed = host_or_addr.trim();
     if trimmed.is_empty() {
-        return Err("Enter phone IP address (e.g., 192.168.1.12 or 192.168.1.12:5555)".into());
+        return Err("Enter phone IP:PORT from Wireless Debugging (e.g., 192.168.1.12:41235) or IP for legacy port 5555".into());
     }
     let target = if trimmed.contains(':') {
         trimmed.to_string()
@@ -279,7 +315,7 @@ pub async fn connect_wifi_adb(host_or_addr: &str) -> Result<String, String> {
         Ok(text)
     } else {
         Err(format!(
-            "{text} — Ensure Wireless Debugging is ON or plug in USB once and run: adb tcpip 5555"
+            "{text} — For Android 11+, first pair with the pairing port & 6-digit code above, then connect using the main Wireless Debugging IP:PORT (not 5555)."
         ))
     }
 }

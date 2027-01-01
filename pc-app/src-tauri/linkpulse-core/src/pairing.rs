@@ -212,21 +212,42 @@ pub fn is_hotspot_ip(ip: &str) -> bool {
         || ip.starts_with("10.42.")
 }
 
-/// Detects the preferred outbound LAN IPv4 address without sending any packets.
-pub fn detect_local_ip() -> Option<String> {
-    for target in ["8.8.8.8:80", "192.168.43.1:80", "192.168.137.1:80", "172.20.10.1:80", "10.42.0.1:80"] {
+/// Returns true if an IPv4 address belongs to common Bluetooth PAN tethering subnets.
+pub fn is_bluetooth_pan_ip(ip: &str) -> bool {
+    ip.starts_with("192.168.44.") || ip.starts_with("169.254.")
+}
+
+/// Detects all reachable local IPv4 addresses across LAN/Wi-Fi, Hotspot, and Bluetooth PAN without sending packets.
+pub fn detect_all_local_ips() -> Vec<String> {
+    let mut found = Vec::new();
+    for target in [
+        "8.8.8.8:80",
+        "192.168.1.1:80",
+        "192.168.0.1:80",
+        "192.168.43.1:80",
+        "192.168.137.1:80",
+        "192.168.44.1:80",
+        "192.168.42.1:80",
+        "172.20.10.1:80",
+        "10.42.0.1:80",
+    ] {
         if let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") {
             if socket.connect(target).is_ok() {
                 if let Ok(addr) = socket.local_addr() {
                     let ip = addr.ip().to_string();
-                    if ip != "0.0.0.0" && ip != "127.0.0.1" {
-                        return Some(ip);
+                    if ip != "0.0.0.0" && ip != "127.0.0.1" && !found.contains(&ip) {
+                        found.push(ip);
                     }
                 }
             }
         }
     }
-    None
+    found
+}
+
+/// Detects the preferred outbound LAN, Hotspot, or Bluetooth PAN IPv4 address without sending any packets.
+pub fn detect_local_ip() -> Option<String> {
+    detect_all_local_ips().into_iter().next()
 }
 
 pub fn detect_preferred_ip() -> String {
